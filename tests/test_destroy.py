@@ -1,7 +1,6 @@
 from unittest import TestCase
 from unittest.mock import patch
 from scripts import destroy, scan
-import json
 
 
 class DestroyTests(TestCase):
@@ -31,13 +30,11 @@ class DestroyTests(TestCase):
         report = "\n".join(destroy.render(self.host, data))
         self.assertIn("http_status=200", report)
         self.assertIn("case_id=abc", report)
-        record = dict(phishdestroy=data, shared=None, dns=dict(records=[], cname=[]))
-        with patch.object(scan, "urlopen") as api:
-            api.return_value.__enter__.return_value.read.return_value = b'{}'
-            scan.assess({self.host: record}, "fake")
-            payload = json.loads(api.call_args.args[0].data)["contents"][0]["parts"][0]["text"]
-            self.assertIn("Example", payload)
-            self.assertNotIn("prediction", payload)
+        draft = "\n".join(scan.issue_draft(self.host, {"phishdestroy": data}))
+        self.assertIn(f"PhishDestroy lists {self.host}", draft)
+        self.assertIn("2026-12-28", draft)
+        self.assertNotIn("untrusted", draft)
+
 
     def test_no_borrowed_intel(self):
         with patch.object(destroy, "fetch", side_effect=[

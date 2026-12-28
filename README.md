@@ -10,7 +10,7 @@ Every six hours (or on manual Run workflow):
 3. Rotate the selection of up to 150 unseen domains for each GitHub Actions run, preventing the first 150 of a large active feed from being checked forever.
 4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
 5. Scan HaGeZi's adblock, wildcard, RPZ and AdGuard text files at one commit. Check each hostname and observed CNAME through its parents and TLD. Skip blocks, allowlist entries, exceptions and conflicting matches before drafting.
-6. Retrieve PhishDestroy evidence for remaining candidates. Gemini only drafts the reason after filtering.
+6. Retrieve PhishDestroy evidence for remaining candidates. Build each review draft directly from the evidence and the issue template.
 7. Create one review issue here for up to 10 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
 The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
@@ -35,17 +35,7 @@ The [API reference](https://api.destroy.tools/) and [OpenAPI contract](https://a
 
 Each draft includes source links and selected observations. The full selected fields are in `state/pending.json` during the run. Related domains, campaign members, raw HTML, screenshot links and generated analyst prose are excluded. A brand match does not identify the referring app. On API failure the scanner stops lookups and uses only completed candidates, failing the run if none completed. Oversized reports defer trailing candidates without marking them seen.
 
-An offline file or custom feed bypasses PhishDestroy lookups. DNS and configured Gemini calls still run. To use the default source locally, run `python3 scripts/scan.py` after checkout below.
-
-## Optional AI drafts
-
-Create an Actions repository secret named `GEMINI_FREE_API_KEYS` with one key per line from [AI Studio](https://aistudio.google.com/apikey) projects on the free tier with billing disabled. Use the same environment variable locally. GitHub cannot determine the billing tier of a key. The old mixed key pool and model override are ignored. Never commit keys.
-
-Each run sends up to ten candidates in one Gemini 4 Hydrogen request with XHIGH thinking. Failover retries the entire batch with the next free key. Google Search is disabled because [Google's model pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) excludes it on this tier. Live PhishDestroy evidence and DNS remain available.
-
-Select **Run workflow → Test Gemini** to check two synthetic domains without creating an issue. Missing keys, denied access, or invalid draft mappings leave manual drafts in normal scans.
-
-Requests include hostnames, public IP answers, observed aliases, shared-host suffixes and selected PhishDestroy evidence excluding predictions. Review [Google's free tier data terms](https://ai.google.dev/gemini-api/terms) before enabling this. Verify every claim.
+An offline file or custom feed bypasses PhishDestroy lookups. DNS checks still run. To use the default source locally, run `python3 scripts/scan.py` after checkout below.
 
 ## Important limitations
 

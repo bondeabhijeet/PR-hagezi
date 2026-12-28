@@ -2,11 +2,6 @@ name: Investigate missing HaGeZi domains
 
 on:
   workflow_dispatch:
-    inputs:
-      check_gemini:
-        description: Test Gemini with synthetic data only, without creating an issue
-        type: boolean
-        default: false
   schedule:
     - cron: '13 */6 * * *'
 
@@ -20,32 +15,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  check-gemini:
-    if: inputs.check_gemini
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    timeout-minutes: 5
-    steps:
-      - uses: actions/checkout@v6
-      - name: Test Gemini draft
-        env:
-          GEMINI_FREE_API_KEYS: ${{ secrets.GEMINI_FREE_API_KEYS }}
-        run: |
-          python3 - <<'PY'
-          import os
-          if not os.getenv("GEMINI_FREE_API_KEYS"):
-              raise SystemExit("Configure GEMINI_FREE_API_KEYS with free-project keys only.")
-          from scripts.scan import assess_queue
-          queue = {host: {"shared": None, "dns": {"records": [], "cname": []}}
-                   for host in ("example.org", "example.com")}
-          assess_queue(queue)
-          if not all(record.get("assessment") for record in queue.values()):
-              raise SystemExit("No Gemini draft returned. Check credentials and model access.")
-          print("Gemini returned two matched drafts in one batch.")
-          PY
   triage:
-    if: ${{ !inputs.check_gemini }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -84,8 +54,6 @@ jobs:
             fs.writeFileSync('data/seen.txt', [...seen].sort().join('\n') + '\n');
             core.info(`Previously reviewed domains: ${seen.size}`);
       - name: Scan feeds and build review evidence
-        env:
-          GEMINI_FREE_API_KEYS: ${{ secrets.GEMINI_FREE_API_KEYS }}
         run: python3 scripts/scan.py --max-queue 10
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9

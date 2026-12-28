@@ -20,7 +20,7 @@ def fetch(endpoint, host):
 
 
 def select(data, fields):
-    """Bound and allowlist fields before saving or sending them to Gemini."""
+    """Bound and allowlist fields before saving them in the review queue."""
     result = {}
     if isinstance(data, dict):
         for field in fields.split():
