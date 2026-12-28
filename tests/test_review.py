@@ -26,7 +26,7 @@ class ReviewTests(TestCase):
                     "--seen-file", str(root / "seen")]
             def dns(host):
                 return dict(verified=True, checks={}, records=[], cname=["alias.test"] if host == "via.test" else [])
-            with patch("sys.argv", args), patch.dict(scan.os.environ, OPENAI_API_KEY="test"), \
+            with patch("sys.argv", args), patch.dict(scan.os.environ, GEMINI_API_KEYS="test"), \
                     patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
                     patch.object(scan, "assess", return_value="Needs observation") as ai:
                 git.return_value.returncode = 0
@@ -50,9 +50,32 @@ class ReviewTests(TestCase):
         record = dict(shared=None, sources=["https://secret.example/key"], dns=dict(records=[], cname=[]))
         with patch.object(scan, "urlopen") as api:
             response = api.return_value.__enter__.return_value
-            response.read.return_value = json.dumps(dict(status="completed", output=[
-                dict(type="message", content=[dict(type="output_text", text="check\n``` @someone")])]))
+            response.read.return_value = json.dumps({"candidates": [
+                {"finishReason": "STOP", "content": {"parts": [{"text": "check\n``` @someone"}]}}]})
             result = scan.assess("host.test", record, "test")
             self.assertNotIn("secret.example", api.call_args.args[0].data.decode())
             self.assertNotIn("`", result)
             self.assertNotIn("@", result)
+
+    @patch("scripts.scan.time.sleep")
+    def test_failover_retries_same_host_and_keeps_working_key(self, sleep):
+        from io import BytesIO
+        from urllib.error import HTTPError
+        queue = {"a.test": {}, "b.test": {}}
+        failures = [HTTPError("url", 400, "", {}, BytesIO(b"API_KEY_INVALID")),
+                    HTTPError("url", 429, "", {}, None), TimeoutError()]
+        with patch.dict(scan.os.environ, GEMINI_API_KEYS="one\none,two; three four"), \
+                patch.object(scan, "assess", side_effect=failures + ["A", "B"]) as ai:
+            scan.assess_queue(queue)
+        self.assertEqual([(c.args[0], c.args[2]) for c in ai.call_args_list],
+                         [("a.test", k) for k in ("one", "two", "three", "four")] + [("b.test", "four")])
+        self.assertEqual(queue["a.test"]["assessment"], "A")
+        self.assertEqual(queue["b.test"]["assessment"], "B")
+
+    def test_refusal_does_not_rotate(self):
+        with patch.dict(scan.os.environ, GEMINI_API_KEYS="one,two"), \
+                patch.object(scan, "assess", return_value=None) as ai:
+            queue = {"a.test": {}}
+            scan.assess_queue(queue)
+            ai.assert_called_once()
+            self.assertEqual(queue["a.test"], {})

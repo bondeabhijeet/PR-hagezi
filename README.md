@@ -24,9 +24,13 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 
 ## Optional AI drafts
 
-Add `OPENAI_API_KEY` under **Settings → Secrets and variables → Actions → Secrets** or set it in your local environment. This enables automatic, billable OpenAI Responses API calls for eligible candidates only. The workflow allows up to 10 calls per run. Override the default `gpt-4.1-mini` with the Actions variable or environment variable `OPENAI_MODEL`. Remove the key to disable.
+Create keys in [Google AI Studio](https://aistudio.google.com/apikey). In GitHub go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `GEMINI_API_KEYS`. Paste one key per line in priority order. Commas and semicolons also work. Locally use the same environment variable or `GEMINI_API_KEY` for one key. Never commit keys.
 
-Each request sends one hostname, public IP answers, observed aliases, shared-host suffix and recognized public feed URLs with `store: false`. Use only with data suitable for external processing. The model receives no browsing tools. Its assessment appears in the reason field and may be visible publicly in this repository. Verify every claim. Missing credentials or an API error leave manual drafts for the remaining candidates.
+The workflow starts with the first key each run. Invalid credentials, access errors, rate limits, server failures and timeouts trigger a short delay and a retry of the same domain using the next distinct key. Failed keys stay out for the rest of the run. A safety refusal leaves the draft manual. Missing or exhausted keys also leave manual drafts. Up to 10 candidates per run, plus retries. Set the Actions variable `GEMINI_MODEL` to override `gemini-3.5-flash-lite`.
+
+[Google quotas apply per project](https://ai.google.dev/gemini-api/docs/rate-limits). Use authorized projects within their limits. Put free projects first if preferred. Paid fallback can incur charges automatically, including on subsequent domains. Omit paid keys to prevent this. Review [Google's data terms](https://ai.google.dev/gemini-api/terms) before mixing tiers.
+
+Each request sends one hostname, public IP answers, observed aliases, shared-host suffix and recognized public feed URLs. The model receives no browsing tools. Its assessment appears in the reason field and may be visible publicly in this repository. Verify every claim.
 
 ## Important limitations
 

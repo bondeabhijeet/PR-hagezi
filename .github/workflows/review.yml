@@ -55,8 +55,8 @@ jobs:
             core.info(`Previously reviewed domains: ${seen.size}`);
       - name: Scan feeds and build review evidence
         env:
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
         run: python3 scripts/scan.py --max-queue 10
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9
