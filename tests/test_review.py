@@ -26,7 +26,7 @@ class ReviewTests(TestCase):
                     "--seen-file", str(root / "seen")]
             def dns(host):
                 return dict(verified=True, checks={}, records=[], cname=["alias.test"] if host == "via.test" else [])
-            with patch("sys.argv", args), patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "test"}), \
+            with patch("sys.argv", args), patch.object(scan.os, "environ", {"GEMINI_FREE_API_KEYS": "test"}), \
                     patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
                     patch.object(scan, "assess", return_value={"notparent.test":"Needs observation"}) as ai:
                 git.return_value.returncode = 0
@@ -50,25 +50,26 @@ class ReviewTests(TestCase):
         record = dict(shared=None, sources=["https://secret.example/key"], dns=dict(records=[], cname=[]))
         with patch.object(scan, "urlopen") as api:
             response = api.return_value.__enter__.return_value
-            def run(rows, queries):
+            def run(rows):
                 response.read.return_value = json.dumps({"candidates": [{
-                    "finishReason": "STOP", "groundingMetadata": {"webSearchQueries": queries},
+                    "finishReason": "STOP",
                     "content": {"parts": [{"text": json.dumps(rows)}]}}]})
                 return scan.assess({"host.test":record, "other.test":record}, "test")
             rows = [{"hostname":"other.test", "reason":"other.test evidence"},
                     {"hostname":"host.test", "reason":"host.test @someone"}]
-            result = run(rows, ["search"])
+            result = run(rows)
             api.assert_called_once()
             payload = json.loads(api.call_args.args[0].data)
             self.assertEqual(len(json.loads(payload["contents"][0]["parts"][0]["text"])), 2)
-            self.assertEqual(payload["tools"], [{"googleSearch": {}}])
+            self.assertNotIn("tools", payload)
+            self.assertIn("gemini-4-hydrogen:", api.call_args.args[0].full_url)
+            self.assertEqual(payload["generationConfig"]["thinkingConfig"]["thinkingLevel"], "XHIGH")
             self.assertNotIn("secret.example", str(payload))
             self.assertNotIn("@", result["host.test"])
-            self.assertEqual(run(rows, []), {})
-            self.assertEqual(run(rows[:1], ["search"]), {})
-            self.assertEqual(run(rows[:1]*2, ["search"]), {})
+            self.assertEqual(run(rows[:1]), {})
+            self.assertEqual(run(rows[:1]*2), {})
             rows[0]["reason"] = "host.test evidence"
-            self.assertEqual(run(rows, ["search"]), {})
+            self.assertEqual(run(rows), {})
 
     @patch("scripts.scan.time.sleep")
     def test_failover_retries_whole_batch(self, sleep):
@@ -77,7 +78,7 @@ class ReviewTests(TestCase):
         queue = {"a.test": {}, "b.test": {}}
         failures = [HTTPError("url", 400, "", {}, BytesIO(b"API_KEY_INVALID")),
                     HTTPError("url", 429, "", {}, None), TimeoutError()]
-        with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "one\none,two; three four"}), \
+        with patch.object(scan.os, "environ", {"GEMINI_FREE_API_KEYS": "one\none,two; three four"}), \
                 patch.object(scan, "assess", side_effect=failures + [{"a.test":"A","b.test":"B"}]) as ai:
             scan.assess_queue(queue)
         self.assertEqual([c.args[1] for c in ai.call_args_list], ["one","two","three","four"])
@@ -86,7 +87,7 @@ class ReviewTests(TestCase):
         self.assertEqual(queue["b.test"]["assessment"], "B")
 
     def test_refusal_does_not_rotate(self):
-        with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "one,two"}), \
+        with patch.object(scan.os, "environ", {"GEMINI_FREE_API_KEYS": "one,two"}), \
                 patch.object(scan, "assess", return_value=None) as ai:
             queue = {"a.test": {}}
             scan.assess_queue(queue)
@@ -122,3 +123,8 @@ class ReviewTests(TestCase):
         raw = b'The Gemini API free tier is not available for this project. private-id'
         self.assertEqual(scan.gemini_error(raw), 'free tier is not available for this project')
         self.assertEqual(scan.gemini_error(b'private-id'), 'unknown provider error')
+
+    def test_no_mixed_key_fallback(self):
+        with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "paid", "GEMINI_API_KEY": "paid"}), patch.object(scan, "assess") as ai:
+            scan.assess_queue({"a.test": {}})
+            ai.assert_not_called()

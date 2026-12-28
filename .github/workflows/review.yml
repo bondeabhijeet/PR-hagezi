@@ -30,10 +30,12 @@ jobs:
       - uses: actions/checkout@v6
       - name: Test Gemini draft
         env:
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_FREE_API_KEYS: ${{ secrets.GEMINI_FREE_API_KEYS }}
         run: |
           python3 - <<'PY'
+          import os
+          if not os.getenv("GEMINI_FREE_API_KEYS"):
+              raise SystemExit("Configure GEMINI_FREE_API_KEYS with free-project keys only.")
           from scripts.scan import assess_queue
           queue = {host: {"shared": None, "dns": {"records": [], "cname": []}}
                    for host in ("example.org", "example.com")}
@@ -83,8 +85,7 @@ jobs:
             core.info(`Previously reviewed domains: ${seen.size}`);
       - name: Scan feeds and build review evidence
         env:
-          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
-          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+          GEMINI_FREE_API_KEYS: ${{ secrets.GEMINI_FREE_API_KEYS }}
         run: python3 scripts/scan.py --max-queue 10
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9

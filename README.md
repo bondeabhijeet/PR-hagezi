@@ -39,15 +39,13 @@ An offline file or custom feed bypasses PhishDestroy lookups. DNS and configured
 
 ## Optional AI drafts
 
-Create keys in [Google AI Studio](https://aistudio.google.com/apikey). In GitHub go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `GEMINI_API_KEYS`. Paste one key per line in priority order. Commas and semicolons also work. Locally use the same environment variable or `GEMINI_API_KEY` for one key. Never commit keys.
+Create an Actions repository secret named `GEMINI_FREE_API_KEYS` with one key per line from [AI Studio](https://aistudio.google.com/apikey) projects on the free tier with billing disabled. Use the same environment variable locally. GitHub cannot determine the billing tier of a key. The old mixed key pool and model override are ignored. Never commit keys.
 
-Each run sends up to ten candidates together in one Gemini request. A key failure retries the whole batch with the next distinct key. No per-domain calls are made. The default is `gemini-4-carbon` with high thinking and Google Search. The optional `GEMINI_MODEL` override must support these features and JSON output. Model usage and individual search queries can incur charges.
+Each run sends up to ten candidates in one Gemini 4 Hydrogen request with XHIGH thinking. Failover retries the entire batch with the next free key. Google Search is disabled because [Google's model pricing](https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen) excludes it on this tier. Live PhishDestroy evidence and DNS remain available.
 
-Select **Run workflow → Test Gemini** for a two-domain synthetic diagnostic without issue creation. The scanner requires reported search activity and a complete one-to-one mapping of drafts to hosts. Search metadata is batch-wide and cannot prove that every domain had an independent hit. If validation fails, the review uses manual drafts.
+Select **Run workflow → Test Gemini** to check two synthetic domains without creating an issue. Missing keys, denied access, or invalid draft mappings leave manual drafts in normal scans.
 
-[Google quotas apply per project](https://ai.google.dev/gemini-api/docs/rate-limits). Use authorized projects within their limits. Put free projects first if preferred. Paid fallback can incur charges automatically, including on subsequent domains. Omit paid keys to prevent this. Review [Google's data terms](https://ai.google.dev/gemini-api/terms) before mixing tiers.
-
-Each request sends hostnames, public IP answers, observed aliases, shared-host suffix and selected PhishDestroy evidence excluding predictions. Google Search can receive queries about these hosts. Its draft appears in the reason field and may be visible publicly in this repository. Verify every claim.
+Requests include hostnames, public IP answers, observed aliases, shared-host suffixes and selected PhishDestroy evidence excluding predictions. Review [Google's free tier data terms](https://ai.google.dev/gemini-api/terms) before enabling this. Verify every claim.
 
 ## Important limitations
 
