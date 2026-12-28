@@ -6,11 +6,12 @@ This scheduled GitHub Actions workflow finds potentially missing phishing domain
 
 Every six hours (or on manual Run workflow):
 1. Read domains already posted in previously generated review issues (including closed issues), to avoid repeated proposals.
-2. Download two Phishing.Database domain lists: [NEW today](https://phish.co.za/latest/phishing-domains-NEW-today.txt) and [ACTIVE](https://phish.co.za/latest/phishing-domains-ACTIVE.txt). Download them 10 seconds apart as requested by the provider. A source may fail, but all sources failing makes the run fail.
+2. Download [PhishDestroy primary_content](https://api.destroy.tools/v1/feed/primary_content.txt), the curated subset reported as serving content. No PhishDestroy key is required.
 3. Rotate the selection of up to 150 unseen domains for each GitHub Actions run, preventing the first 150 of a large active feed from being checked forever.
 4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
 5. Scan HaGeZi's adblock, wildcard, RPZ and AdGuard text files at one commit. Check each hostname and observed CNAME through its parents and TLD. Skip blocks, allowlist entries, exceptions and conflicting matches before drafting.
-6. Create one review issue here for up to 10 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
+6. Retrieve PhishDestroy evidence for remaining candidates. Gemini only drafts the reason after filtering.
+7. Create one review issue here for up to 10 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
 The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
 
@@ -22,6 +23,20 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 
 **You no longer need GitHub Actions permission to create PRs.** No branch, commit, or PR is created by the scan.
 
+## PhishDestroy evidence
+
+The [API reference](https://api.destroy.tools/) and [OpenAPI contract](https://api.destroy.tools/openapi.json) describe the following reads.
+
+| Endpoint | Use |
+| --- | --- |
+| `/v1/check` | Require an exact threat match, active, serving and in primary_content. Save severity, score, flags, listing and liveness dates. |
+| `/v1/investigate` | Require the same verdict. Extract brand evidence, registration and hosting context. Keep predictions separately for reviewers. |
+| `/v1/intel` | Add available classification, vendor detections, HTTP status, lifecycle, case and URLScan identifiers for the exact host. |
+
+Each draft includes source links and selected observations. The full selected fields are in `state/pending.json` during the run. Related domains, campaign members, raw HTML, screenshot links and generated analyst prose are excluded. A brand match does not identify the referring app. On API failure the scanner stops lookups and uses only completed candidates, failing the run if none completed. Oversized reports defer trailing candidates without marking them seen.
+
+An offline file or custom feed bypasses PhishDestroy lookups. DNS and configured Gemini calls still run. To use the default source locally, run `python3 scripts/scan.py` after checkout below.
+
 ## Optional AI drafts
 
 Create keys in [Google AI Studio](https://aistudio.google.com/apikey). In GitHub go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `GEMINI_API_KEYS`. Paste one key per line in priority order. Commas and semicolons also work. Locally use the same environment variable or `GEMINI_API_KEY` for one key. Never commit keys.
@@ -30,7 +45,7 @@ The workflow starts with the first key each run. Invalid credentials, access err
 
 [Google quotas apply per project](https://ai.google.dev/gemini-api/docs/rate-limits). Use authorized projects within their limits. Put free projects first if preferred. Paid fallback can incur charges automatically, including on subsequent domains. Omit paid keys to prevent this. Review [Google's data terms](https://ai.google.dev/gemini-api/terms) before mixing tiers.
 
-Each request sends one hostname, public IP answers, observed aliases, shared-host suffix and recognized public feed URLs. The model receives no browsing tools. Its assessment appears in the reason field and may be visible publicly in this repository. Verify every claim.
+Each request sends one hostname, public IP answers, observed aliases, shared-host suffix and selected PhishDestroy evidence excluding predictions. The model receives no browsing tools. Its draft appears in the reason field and may be visible publicly in this repository. Verify every claim.
 
 ## Important limitations
 
@@ -39,7 +54,6 @@ Each request sends one hostname, public IP answers, observed aliases, shared-hos
 - The script does not visit risky pages or run VirusTotal, URLhaus, ThreatFox, RDAP or previous HaGeZi-issue search.
 - A domain on shared hosting may be legitimate; the report flags common shared-host suffixes for extra scrutiny.
 - HaGeZi's denylist issue template requires details about which website/app contacted the domain and local multiday blocking without breakage. These remain explicitly unverified until you investigate them.
-- The Phishing.Database provider rate-limits downloads; avoid increasing schedule frequency without caching.
 - The workflow does not persist failed/covered domains. It rotates the sample and avoids re-reporting only domains already included in generated review issues.
 
 ## Run locally
@@ -52,4 +66,4 @@ python3 -m unittest discover -s tests -v
 python3 scripts/scan.py --feed-file ./sample.txt
 ```
 
-This project uses the Phishing.Database feeds, subject to their terms. The code uses Python, PyYAML and GitHub Actions. Data from the source is only a preliminary detection signal.
+The code uses Python, PyYAML and GitHub Actions. Data from the source is only a preliminary detection signal.

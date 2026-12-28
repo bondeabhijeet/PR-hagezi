@@ -12,11 +12,11 @@ class ScanTests(unittest.TestCase):
         assert normalize('A.Example.Org.') == 'a.example.org'
 
     def test_feed_url_uses_official_host(self):
-        assert FEED_URL == 'https://phish.co.za/latest/phishing-domains-NEW-today.txt'
+        assert FEED_URL == 'https://api.destroy.tools/v1/feed/primary_content.txt'
 
     def test_feed_http_404_has_actionable_error(self):
         with patch('scripts.scan.urlopen', side_effect=HTTPError(FEED_URL, 404, 'Not Found', {}, None)):
-            with self.assertRaisesRegex(RuntimeError, r'HTTP 404.*phish.co.za'):
+            with self.assertRaisesRegex(RuntimeError, r'HTTP 404.*api.destroy.tools'):
                 get_feed(FEED_URL, None)
 
     def test_dns(self):
