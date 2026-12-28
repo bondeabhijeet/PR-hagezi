@@ -2,6 +2,11 @@ name: Investigate missing HaGeZi domains
 
 on:
   workflow_dispatch:
+    inputs:
+      check_gemini:
+        description: Test Gemini with synthetic data only, without creating an issue
+        type: boolean
+        default: false
   schedule:
     - cron: '13 */6 * * *'
 
@@ -15,7 +20,29 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  check-gemini:
+    if: inputs.check_gemini
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+      - name: Test Gemini draft
+        env:
+          GEMINI_API_KEYS: ${{ secrets.GEMINI_API_KEYS }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: |
+          python3 - <<'PY'
+          from scripts.scan import assess_queue
+          record = {"shared": None, "dns": {"records": [], "cname": []}}
+          assess_queue({"example.org": record})
+          if not record.get("assessment"):
+              raise SystemExit("No Gemini draft returned. Check credentials and model access.")
+          print("Gemini returned a draft.")
+          PY
   triage:
+    if: ${{ !inputs.check_gemini }}
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:

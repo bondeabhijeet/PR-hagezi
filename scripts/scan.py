@@ -281,6 +281,22 @@ def assess(host: str, record: dict, key: str) -> str | None:
     return None
 
 
+def gemini_error(raw: bytes) -> str:
+    # Never print provider messages, which can contain credentials or project IDs.
+    for token in (b"API_KEY_INVALID", b"API_KEY_SERVICE_BLOCKED", b"API_KEY_HTTP_REFERRER_BLOCKED",
+                  b"API_KEY_IP_ADDRESS_BLOCKED", b"SERVICE_DISABLED", b"BILLING_DISABLED",
+                  b"API_KEY_BLOCKED", b"API_KEY_EXPIRED", b"CONSUMER_INVALID",
+                  b"IAM_PERMISSION_DENIED", b"ACCESS_TOKEN_SCOPE_INSUFFICIENT"):
+        if token in raw:
+            return token.decode()
+    for phrase in ("leaked", "unrestricted", "denied access", "standard api key", "suspended",
+                   "caller does not have permission", "not available", "not supported", "billing",
+                   "service account", "model", "permission_denied"):
+        if phrase.encode() in raw.lower():
+            return phrase
+    return "unknown provider error"
+
+
 def assess_queue(queue: dict) -> None:
     raw = os.getenv("GEMINI_API_KEYS") or os.getenv("GEMINI_API_KEY", "")
     keys = list(dict.fromkeys(k for k in re.split(r"[,;\s]+", raw) if k))
@@ -291,11 +307,12 @@ def assess_queue(queue: dict) -> None:
                 result = assess(host, record, keys[index])
             except HTTPError as exc:
                 # Invalid keys can produce HTTP 400. Avoid retrying bad model/payload errors.
-                invalid = exc.code == 400 and b"API_KEY_" in exc.read(8192)
+                raw = exc.read(8192)
+                invalid = exc.code == 400 and b"API_KEY_" in raw
                 if not invalid and exc.code not in (401, 403, 408, 429) and not 500 <= exc.code < 600:
-                    print(f"Gemini HTTP {exc.code}. Using manual drafts for remaining hosts.")
+                    print(f"Gemini HTTP {exc.code} ({gemini_error(raw)}). Using manual drafts for remaining hosts.")
                     return
-                reason = f"HTTP {exc.code}"
+                reason = f"HTTP {exc.code}: {gemini_error(raw)}"
             except (OSError, ValueError, KeyError, IndexError, TypeError, AttributeError) as exc:
                 reason = type(exc).__name__
             else:
@@ -513,6 +530,10 @@ def main() -> int:
     print(f"FILTER_STATS={json.dumps(dict(sorted(reasons.items())))} eligible={len(queue)}", flush=True)
 
     assess_queue(queue)
+    drafts = sum(bool(record.get("assessment")) for record in queue.values())
+    print(f"GEMINI_DRAFTS={drafts} MANUAL_DRAFTS={len(queue) - drafts}")
+    if os.getenv("GITHUB_ACTIONS") and drafts < len(queue):
+        print("::warning::Some candidates only have manual drafts. Check Gemini diagnostics.")
 
     Path(a.queue_file).parent.mkdir(parents=True, exist_ok=True)
     Path(a.report_file).parent.mkdir(parents=True, exist_ok=True)
