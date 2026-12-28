@@ -26,7 +26,7 @@ class ReviewTests(TestCase):
                     "--seen-file", str(root / "seen")]
             def dns(host):
                 return dict(verified=True, checks={}, records=[], cname=["alias.test"] if host == "via.test" else [])
-            with patch("sys.argv", args), patch.dict(scan.os.environ, GEMINI_API_KEYS="test"), \
+            with patch("sys.argv", args), patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "test"}), \
                     patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
                     patch.object(scan, "assess", return_value="Needs observation") as ai:
                 git.return_value.returncode = 0
@@ -64,7 +64,7 @@ class ReviewTests(TestCase):
         queue = {"a.test": {}, "b.test": {}}
         failures = [HTTPError("url", 400, "", {}, BytesIO(b"API_KEY_INVALID")),
                     HTTPError("url", 429, "", {}, None), TimeoutError()]
-        with patch.dict(scan.os.environ, GEMINI_API_KEYS="one\none,two; three four"), \
+        with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "one\none,two; three four"}), \
                 patch.object(scan, "assess", side_effect=failures + ["A", "B"]) as ai:
             scan.assess_queue(queue)
         self.assertEqual([(c.args[0], c.args[2]) for c in ai.call_args_list],
@@ -73,9 +73,34 @@ class ReviewTests(TestCase):
         self.assertEqual(queue["b.test"]["assessment"], "B")
 
     def test_refusal_does_not_rotate(self):
-        with patch.dict(scan.os.environ, GEMINI_API_KEYS="one,two"), \
+        with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "one,two"}), \
                 patch.object(scan, "assess", return_value=None) as ai:
             queue = {"a.test": {}}
             scan.assess_queue(queue)
             ai.assert_called_once()
             self.assertEqual(queue["a.test"], {})
+
+    def test_upstream_empty_file_vs_local_truncation(self):
+        import subprocess
+        with TemporaryDirectory() as folder:
+            def git(*args):
+                subprocess.run(["git", "-C", folder, *args], check=True, stdout=subprocess.PIPE)
+
+            git("init")
+            root = Path(folder) / "wildcard"
+            root.mkdir()
+            (root / "mutti-onlydomains.txt").touch()
+            real = root / "multi-onlydomains.txt"
+            real.write_text("covered.test\n")
+            git("add", "wildcard")
+            git("-c", "user.name=Test", "-c", "user.email=test@example.org",
+                "-c", "commit.gpgsign=false", "commit", "-m", "fixture")
+            matches, count = scan.find_coverage(root, {"covered.test"})
+            self.assertEqual(count, 1)
+            self.assertTrue(matches["covered.test"])
+            real.write_text("")
+            with self.assertRaisesRegex(RuntimeError, "Unexpected empty list"):
+                scan.find_coverage(root, set())
+            real.unlink()
+            with self.assertRaisesRegex(RuntimeError, "No nonempty"):
+                scan.find_coverage(root, set())

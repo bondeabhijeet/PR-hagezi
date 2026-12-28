@@ -157,14 +157,22 @@ def find_coverage(root: Path, targets: set[str]) -> tuple[dict[str, list[dict]],
     """Stream a list directory or a complete multi-format checkout."""
     wanted = {suffix for host in targets for suffix in suffixes(host)}
     files = sorted(root.rglob("*.txt"))
-    if not files:
-        raise RuntimeError("No HaGeZi lists available")
+    scanned = 0
     matching_rules: dict[str, list[dict]] = {}
     for f in files:
         allow = "whitelist" in f.name or "-allow" in f.name
         rpz = f.parent.name == "rpz"
         if not f.stat().st_size:
-            raise RuntimeError(f"Empty list: {f}")
+            path = f.relative_to(root.parent).as_posix()
+            size = subprocess.run(
+                ["git", "-C", str(root.parent), "cat-file", "-s", f"HEAD:{path}"],
+                capture_output=True, text=True,
+            )
+            if size.returncode or size.stdout.strip() != "0":
+                raise RuntimeError(f"Unexpected empty list: {f}")
+            print(f"LIST_SKIP upstream_empty={path}")
+            continue
+        scanned += 1
         with f.open(encoding="utf-8-sig") as stream:
             for number, line in enumerate(stream, 1):
                 raw = line.strip().lower()
@@ -185,11 +193,13 @@ def find_coverage(root: Path, targets: set[str]) -> tuple[dict[str, list[dict]],
                         "rule": raw[:220], "subdomains_only": wildcard,
                         "exception": allow or raw.startswith("@@") or "rpz-passthru" in raw,
                     })
+    if not scanned:
+        raise RuntimeError(f"No nonempty HaGeZi lists available in {root}")
     found = {host: [entry for suffix in suffixes(host)
                     for entry in matching_rules.get(suffix, [])
                     if suffix != host or not entry["subdomains_only"]]
              for host in targets}
-    return found, len(files)
+    return found, scanned
 
 
 def scan_checkout(root: Path, targets: set[str]):
