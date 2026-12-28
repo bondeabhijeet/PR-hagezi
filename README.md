@@ -1,51 +1,45 @@
-# HaGeZi candidate review workflow (starter)
+# HaGeZi domain review (GitHub Issues)
 
-This repository's GitHub Action checks **Phishing.Database NEW-today**, validates DNS via `dig`, compares domains (plus their CNAME targets) against the **latest** HaGeZi `adblock/*.txt` lists and stages candidates into a **draft pull request to your own repo**. Nothing is submitted to HaGeZi.
+This scheduled GitHub Actions workflow finds potentially missing phishing domains and creates **review issues in your own repository**, not pull requests and not upstream HaGeZi issues. Nothing is submitted to HaGeZi automatically.
+
+## How it works
+
+Every six hours (or on manual Run workflow):
+1. Read domains already posted in previously generated review issues (including closed issues), to avoid repeated proposals.
+2. Download two Phishing.Database domain lists: [NEW today](https://phish.co.za/latest/phishing-domains-NEW-today.txt) and [ACTIVE](https://phish.co.za/latest/phishing-domains-ACTIVE.txt). Download them 10 seconds apart as requested by the provider. A source may fail, but all sources failing makes the run fail.
+3. Rotate the selection of up to 150 unseen domains for each GitHub Actions run, preventing the first 150 of a large active feed from being checked forever.
+4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
+5. Shallow-clone HaGeZi and check published `adblock/*.txt` rules for exact, parent and observed CNAME coverage. Exclude clear blocking matches, **but retain exception-only or ambiguous rules as review warnings**.
+6. Create one new **GitHub issue in this repository** for a batch of up to 20 candidates, with DNS evidence, coverage cautions, feed attribution and incomplete HaGeZi issue drafts. If none qualify, no issue is created.
+
+The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
 
 ## Setup
 
-1. Create a GitHub repository with default branch `main`, and upload all files from this project to its root (including `.github/workflows/review.yml`).
-2. Go to **Settings → Actions → General → Workflow permissions**. Allow read/write workflow permissions and **Allow GitHub Actions to create and approve pull requests**. Some organization policies may override this.
-3. Go to **Actions → Investigate missing HaGeZi domains → Run workflow** for the first run.
-4. It then runs automatically every six hours. When something qualifies, it opens or updates one **draft PR** in **your repository** at branch `automation/domain-review`.
-5. Review `reports/review.md`, independently verify the page/network behavior, check the [HaGeZi listseek tool](https://hagezi-mirror.dnsbunker.org/listseek.php), investigate earlier reports, and perform the required multi-day local block test before opening a HaGeZi [Denylist Request issue](https://github.com/hagezi/dns-blocklists/issues/new/choose).
-6. Merge the draft PR in your own repository after reviewing it. Its `data/seen.txt` records candidates so the feed won't propose the same hosts repeatedly. Closing and deleting the PR branch without merging will **not** permanently mark those candidates as seen.
+1. Enable GitHub Actions in the repository and grant **Issues: write** to the workflow's `GITHUB_TOKEN` (declared in `.github/workflows/review.yml`). The repository must allow GitHub Issues.
+2. Open **Actions → Investigate missing HaGeZi domains → Run workflow**.
+3. Review new issues in this repository. Closing an issue marks its candidate domains as previously seen, so future runs do not propose them again.
 
-## What this starter verifies
+**You no longer need GitHub Actions permission to create PRs.** No branch, commit, or PR is created by the scan.
 
-- Source: [Phishing.Database](https://github.com/Phishing-Database/Phishing.Database), MIT licensed. Feed: `phishing-domains-NEW-today.txt`. It is a source claim, **not independently validated phishing behavior**.
-- Input validation and exact hostname normalization; rejects IP addresses and malformed names.
-- `dig` queries: A, AAAA and CNAME using **system DNS** and **1.1.1.1**. Requires consistent NOERROR and a publicly routable A/AAAA result. May exclude legitimate active websites on unusual DNS setups; DNS resolution does not prove HTTP availability.
-- Clone HaGeZi GitHub repo at a known commit and inspect **all `adblock/*.txt` files**. Exact, parent/wildcard blocking rules and observed CNAME targets are considered. Adblock exceptions are conservatively excluded for review.
-- Shared-hosting heuristics flag cloud and user-content domains instead of silently recommending parent-domain blocks.
-- Batch up to **150 newly seen domains** and stage at most **20 candidates**; you can change command arguments in the workflow.
+## Important limitations
 
-## Limitations, by design
-
-- GitHub Actions cron is best-effort, not exact timing. Six-hour cadence works with a new-today feed; temporarily delayed runs can miss data. Extend to a rolling multi-day feed if coverage across outages matters.
-- Only HaGeZi **published Adblock files** are checked. This is not a complete listseek equivalence, does not check every separate list format or NRD/DGA lists, and does not guarantee the domain is absent from all tiers at the moment of review.
-- Not a browser scanner; there is **no HTTP visitation** of suspicious domains, no screenshot, and no live phishing-content classification. This is deliberate so it cannot execute malware or be tricked into server-side request forgery.
-- Doesn't query VirusTotal, URLhaus, issue history, RDAP or WHOIS. Those can be added as enrichment after version one.
-- Phishing on `example.org/path` cannot always be safely blocked at the DNS level without blocking legitimate content on `example.org`. Review carefully.
-- Feed errors, clone errors and missing `dig` must **fail the action** rather than create false findings.
-- In a new repository whose default branch is not `main`, modify the workflow's `base: main` accordingly.
+- Feed inclusion + working DNS **does not prove maliciousness**. Do not forward an auto-generated review issue as a completed HaGeZi report.
+- Only `adblock/*.txt` coverage is checked. Review [HaGeZi listseek](https://hagezi-mirror.dnsbunker.org/listseek.php) to verify all formats, parent rules, CNAMEs, allowlists, and list variants.
+- The script does not visit risky pages or run VirusTotal, URLhaus, ThreatFox, RDAP or previous HaGeZi-issue search.
+- A domain on shared hosting may be legitimate; the report flags common shared-host suffixes for extra scrutiny.
+- HaGeZi's denylist issue template requires details about which website/app contacted the domain and local multiday blocking without breakage. These remain explicitly unverified until you investigate them.
+- The Phishing.Database provider rate-limits downloads; avoid increasing schedule frequency without caching.
+- The workflow does not persist failed/covered domains. It rotates the sample and avoids re-reporting only domains already included in generated review issues.
 
 ## Run locally
 
 ```bash
 sudo apt-get install -y dnsutils git
-python3 --version
 git clone --depth 1 --filter=blob:none --sparse https://github.com/hagezi/dns-blocklists.git /tmp/hagezi-dns-blocklists
 git -C /tmp/hagezi-dns-blocklists sparse-checkout set adblock
-python3 scripts/scan.py --hagezi-dir /tmp/hagezi-dns-blocklists
+python3 -m unittest discover -s tests -v
+python3 scripts/scan.py --feed-file ./sample.txt
 ```
 
-No Python third-party packages required. Use `--feed-file ./your-domains.txt` to test with a local newline-delimited list.
-
-## Important HaGeZi submission rule
-
-The generated HaGeZi denylist issue draft in `reports/review.md` leaves required confirmations unchecked and the originating website/app unverified. **Do not submit it unchanged.** It uses the field structure from HaGeZi's denylist issue template, but the template requires evidence and several days of local blocking without disruption, which software cannot honestly attest to.
-
-## Licensing and attribution
-
-Threat-source attribution: **Phishing.Database** (MIT), https://github.com/Phishing-Database/Phishing.Database . HaGeZi is GPL-3.0; this workflow only reads the published lists and records brief match evidence. The starter's own code is MIT-licensed (see `LICENSE`). Review all source terms if adding more data feeds.
+This project uses the Phishing.Database feeds, subject to their terms. The code uses the Python standard library and GitHub Actions. Data from the source is only a preliminary detection signal.

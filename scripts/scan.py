@@ -11,13 +11,18 @@ from dataclasses import dataclass
 import ipaddress
 import json
 import os
+import random
+import time
+from collections import Counter
 from pathlib import Path
 import re
 import subprocess
 import sys
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-FEED_URL = "https://raw.githubusercontent.com/Phishing-Database/Phishing.Database/master/phishing-domains-NEW-today.txt"
+FEED_URL = "https://phish.co.za/latest/phishing-domains-NEW-today.txt"
+ACTIVE_FEED_URL = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))+$", re.I)
 ADBLOCK = re.compile(r"^(@@)?\|\|([a-z0-9.-]+)\^", re.I)
 DNS_STATUS = re.compile(r"status:\s*([A-Z]+)")
@@ -62,8 +67,16 @@ def get_feed(url: str, file: str | None) -> list[str]:
         raw = Path(file).read_text(encoding="utf-8", errors="replace")
     else:
         req = Request(url, headers={"User-Agent": "hagezi-review-workflow/0.1 (research)"})
-        with urlopen(req, timeout=35) as response:
-            raw = response.read(5_000_000).decode("utf-8", errors="replace")
+        try:
+            with urlopen(req, timeout=35) as response:
+                content = response.read(15_000_001)
+        except HTTPError as exc:
+            raise RuntimeError(f"Feed request failed: HTTP {exc.code} at {url}. Check the feed URL or provider status.") from exc
+        except URLError as exc:
+            raise RuntimeError(f"Feed request failed at {url}: {exc.reason}") from exc
+        if len(content) > 15_000_000:
+            raise RuntimeError(f"Feed too large to process safely (>15 MB): {url}")
+        raw = content.decode("utf-8", errors="replace")
     domains = domains_in_feed(raw)
     if raw.strip() and not domains:
         raise RuntimeError("Feed contained data but no valid hostnames; check format/status instead of silently succeeding")
@@ -221,11 +234,12 @@ def markdown_report(queue: dict[str, dict], commit: str, count: int, feed: str, 
     for domain, record in sorted(queue.items()):
         header.extend([
             f"### `{domain}`", "",
-            f"- Source: [Phishing.Database feed]({feed}) (source claim only).",
+            f"- Source feed(s): {', '.join(record.get('sources', [feed]))} (source claim only).",
             f"- DNS statuses: `{json.dumps(record['dns']['checks'], sort_keys=True)}`",
             f"- DNS records: `{json.dumps(record['dns']['records'])}`",
             f"- CNAME targets: `{', '.join(record['dns']['cname']) or 'none'}`",
-            f"- Coverage checked at HaGeZi commit `{commit}`: no matching blocking rule for exact/parent/CNAME in adblock files when queued.",
+            f"- Coverage checked at HaGeZi commit `{commit}`: no unambiguous block-only rule for exact/parent/CNAME in scanned adblock files.",
+            f"- Coverage caution: `{'; '.join(record.get('coverage_warnings', [])) or 'none'}`. Exception rules require human verification.",
             f"- Shared-service caution: `{record['shared'] or 'none from starter heuristics'}`.",
             "- Page behavior: **not checked**. Source app: **not known**. Local multi-day blocking: **not checked**.", "",
             "**Issue draft based on HaGeZi's template (incomplete, do not submit yet):**", "",
@@ -241,18 +255,34 @@ def markdown_report(queue: dict[str, dict], commit: str, count: int, feed: str, 
     return "\n".join(header) + "\n"
 
 
+def classify_coverage(host: str, dns: dict, matches: dict) -> tuple[list[dict], list[str]]:
+    """Return blocking evidence and non-blocking/ambiguous matches separately."""
+    blocking = []
+    cautions = []
+    for target in dict.fromkeys([host, *dns.get("cname", [])]):
+        entries = matches.get(target, [])
+        status = coverage_status(entries)
+        if status == "covered":
+            blocking.extend(entries)
+        elif status != "not found in scanned adblock files":
+            details = ", ".join(f"{x['file']}:{x['line']} {x['rule']}" for x in entries[:4])
+            cautions.append(f"{target}: {status} ({details})")
+    return blocking, cautions
+
+
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--feed-url", default=FEED_URL)
-    p.add_argument("--feed-file", default=None, help="For unit testing/local offline use")
+    p.add_argument("--feed-url", action="append", help="Repeatable source URL; default uses NEW-today and ACTIVE")
+    p.add_argument("--feed-file", default=None, help="Offline newline-delimited domain file")
     p.add_argument("--hagezi-dir", default=os.getenv("HAGEZI_DIR", "/tmp/hagezi-dns-blocklists"))
-    p.add_argument("--prior-queue", default=None)
-    p.add_argument("--seen-file", default="data/seen.txt")
+    p.add_argument("--seen-file", default="data/seen.txt", help="Read-only list of hosts already posted in review issues")
     p.add_argument("--queue-file", default="state/pending.json")
     p.add_argument("--report-file", default="reports/review.md")
     p.add_argument("--max-check", type=int, default=150)
     p.add_argument("--max-queue", type=int, default=20)
     a = p.parse_args()
+    if a.max_check <= 0 or a.max_queue <= 0:
+        p.error("max-check and max-queue must be positive")
 
     hagezi = Path(a.hagezi_dir)
     result = subprocess.run(["git", "-C", str(hagezi), "rev-parse", "--short=12", "HEAD"], capture_output=True, text=True)
@@ -260,54 +290,80 @@ def main() -> int:
         raise RuntimeError("Could not verify the HaGeZi clone/commit; refusing to claim coverage")
     commit = result.stdout.strip()
     previous_seen = set(Path(a.seen_file).read_text().splitlines()) if Path(a.seen_file).exists() else set()
-    prior: dict = {}
-    if a.prior_queue and Path(a.prior_queue).exists():
-        prior = json.loads(Path(a.prior_queue).read_text(encoding="utf-8"))
 
-    feed = get_feed(a.feed_url, a.feed_file)
-    incoming = [item for item in feed if item not in previous_seen and item not in prior][:a.max_check]
-    # Keep prior open-PR candidates. Re-evaluate coverage so we do not report
-    # entries that HaGeZi added since the PR was first opened.
-    print(f"FEED={len(feed)} NEW_TO_CHECK={len(incoming)} PRIOR_QUEUE={len(prior)}", flush=True)
+    urls = a.feed_url or (["offline-file"] if a.feed_file else [FEED_URL, ACTIVE_FEED_URL])
+    feed_sources: dict[str, list[str]] = {}
+    successful_feeds = 0
+    for i, url in enumerate(urls):
+        if i and not a.feed_file:
+            time.sleep(10)  # Feed publisher asks clients to space downloads.
+        try:
+            hostnames = get_feed(url, a.feed_file)
+        except (RuntimeError, OSError) as exc:
+            print(f"FEED_WARNING source={url} error={exc}", flush=True)
+            continue
+        successful_feeds += 1
+        print(f"FEED_SOURCE={url} HOSTS={len(hostnames)}", flush=True)
+        for host in hostnames:
+            feed_sources.setdefault(host, []).append(url)
+    if not successful_feeds:
+        raise RuntimeError("All threat feeds failed; cannot evaluate candidates")
+
+    feed = list(feed_sources)
+    unseen = [host for host in feed if host not in previous_seen]
+    # Large rolling feeds: rotate the examined sample instead of repeatedly
+    # checking the first N names, which could already be covered by HaGeZi.
+    random.Random(os.getenv("GITHUB_RUN_ID", "local")).shuffle(unseen)
+    incoming = unseen[:a.max_check]
+    print(f"FEED_UNIQUE={len(feed)} NOT_PREVIOUSLY_REPORTED={len(unseen)} NEW_TO_CHECK={len(incoming)} SEEN_ISSUES={len(previous_seen)}", flush=True)
     results: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
-        futs = {pool.submit(verify_dns, host): host for host in incoming}
-        for fut in as_completed(futs):
-            host = futs[fut]
-            results[host] = fut.result()
+        futures = {pool.submit(verify_dns, host): host for host in incoming}
+        for future in as_completed(futures):
+            results[futures[future]] = future.result()
     active = {d: v for d, v in results.items() if v["verified"]}
-    lookup = set(active) | set(prior)
-    for d in active:
-        lookup.update(active[d]["cname"])
-    for d, rec in prior.items():
-        lookup.update(rec.get("dns", {}).get("cname", []))
+    lookup = set(active)
+    for dns in active.values():
+        lookup.update(dns["cname"])
     matches, count = find_coverage(hagezi / "adblock", lookup)
 
-    def is_covered(host: str, dns: dict) -> bool:
-        return any(coverage_status(matches.get(item, [])) != "not found in scanned adblock files" for item in [host, *dns.get("cname", [])])
-
-    queue = {d: rec for d, rec in prior.items() if not is_covered(d, rec["dns"])}
+    queue: dict[str, dict] = {}
+    reasons = Counter()
     for host in incoming:
         dns = active.get(host)
-        if not dns or is_covered(host, dns) or host in queue:
+        if dns is None:
+            reasons["DNS_NOT_VERIFIED"] += 1
+            if reasons["DNS_NOT_VERIFIED"] <= 5:
+                print(f"SKIP host={host} reason=DNS_NOT_VERIFIED statuses={json.dumps(results[host]['checks'], sort_keys=True)}")
+            continue
+        blocked, cautions = classify_coverage(host, dns, matches)
+        if blocked:
+            reasons["ALREADY_BLOCKED"] += 1
+            if reasons["ALREADY_BLOCKED"] <= 5:
+                rule = blocked[0]
+                print(f"SKIP host={host} reason=ALREADY_BLOCKED rule={rule['file']}:{rule['line']}:{rule['rule']}")
             continue
         if len(queue) >= a.max_queue:
-            break
-        queue[host] = {"dns": dns, "shared": shared_host(host), "source": a.feed_url}
+            reasons["QUEUE_LIMIT"] += 1
+            continue
+        if cautions:
+            reasons["EXCEPTION_OR_AMBIGUOUS"] += 1
+        queue[host] = {
+            "dns": dns,
+            "shared": shared_host(host),
+            "sources": feed_sources[host],
+            "coverage_warnings": cautions,
+        }
+    print(f"FILTER_STATS={json.dumps(dict(sorted(reasons.items())))} eligible={len(queue)}", flush=True)
 
-    # Never modify persistent files when nothing new qualifies and no PR queue exists.
-    # This prevents opening PRs consisting only of empty results.
-    if not queue and not prior:
-        print(f"NO_CANDIDATES. checked={len(incoming)} dns_active={len(active)} hagezi_commit={commit} adblock_files={count}")
+    if not queue:
+        print(f"NO_CANDIDATES checked={len(incoming)} dns_active={len(active)} hagezi_commit={commit} adblock_files={count}")
         return 0
 
-    now_seen = previous_seen | set(queue)
-    Path(a.seen_file).parent.mkdir(parents=True, exist_ok=True)
     Path(a.queue_file).parent.mkdir(parents=True, exist_ok=True)
     Path(a.report_file).parent.mkdir(parents=True, exist_ok=True)
-    Path(a.seen_file).write_text("\n".join(sorted(now_seen)) + ("\n" if now_seen else ""), encoding="utf-8")
     Path(a.queue_file).write_text(json.dumps(queue, sort_keys=True, indent=2) + "\n", encoding="utf-8")
-    Path(a.report_file).write_text(markdown_report(queue, commit, count, a.feed_url, len(incoming)), encoding="utf-8")
+    Path(a.report_file).write_text(markdown_report(queue, commit, count, ", ".join(urls), len(incoming)), encoding="utf-8")
     print(f"REVIEW_QUEUE={len(queue)} dns_active={len(active)} hagezi_commit={commit} adblock_files={count}")
     return 0
 

@@ -3,12 +3,12 @@ name: Investigate missing HaGeZi domains
 on:
   workflow_dispatch:
   schedule:
-    # Six-hour checks against the daily new-phishing-domains feed.
     - cron: '13 */6 * * *'
 
+# Write access is only for creating review issues in this repository.
 permissions:
-  contents: write
-  pull-requests: write
+  contents: read
+  issues: write
 
 concurrency:
   group: domain-review
@@ -19,9 +19,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
+      - uses: actions/checkout@v6
       - name: Install dig
         run: sudo apt-get update -qq && sudo apt-get install -y dnsutils
       - name: Test triage code
@@ -31,39 +29,55 @@ jobs:
           git clone --depth 1 --filter=blob:none --sparse https://github.com/hagezi/dns-blocklists.git /tmp/hagezi-dns-blocklists
           git -C /tmp/hagezi-dns-blocklists sparse-checkout set adblock
           echo "HaGeZi commit: $(git -C /tmp/hagezi-dns-blocklists rev-parse --short HEAD)"
-      - name: Preserve queue from an existing review PR
-        shell: bash
-        run: |
-          if git fetch -q --depth 1 origin 'refs/heads/automation/domain-review:refs/remotes/origin/automation/domain-review'; then
-            git show 'origin/automation/domain-review:state/pending.json' > /tmp/prior-pending.json 2>/dev/null || true
-            if git show 'origin/automation/domain-review:data/seen.txt' > /tmp/prior-seen.txt 2>/dev/null; then
-              cp /tmp/prior-seen.txt data/seen.txt
-            fi
-          fi
-      - name: Scan feed and build review evidence
-        run: |
-          python3 scripts/scan.py --prior-queue /tmp/prior-pending.json
-      - name: Open or update draft review PR in THIS repository
-        uses: peter-evans/create-pull-request@v8
+      - name: Read previously reviewed domains from this repository's issues
+        uses: actions/github-script@v9
         with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          add-paths: |
-            data/seen.txt
-            state/pending.json
-            reports/review.md
-          branch: automation/domain-review
-          base: main
-          delete-branch: true
-          draft: true
-          commit-message: 'chore: add threat domains for manual HaGeZi review'
-          title: 'Review: newly discovered domains missing from HaGeZi adblock rules'
-          body: |
-            Automated triage for manual review only.
-
-            - Source: Phishing.Database, new domains published today.
-            - DNS: system resolver plus 1.1.1.1 via dig.
-            - HaGeZi: latest git commit, scan of all adblock/*.txt, including parent blocking rules and CNAME targets.
-            - No domains are submitted to HaGeZi automatically.
-            - Open `reports/review.md` to inspect each candidate and the incomplete issue draft.
-
-            **Required before any upstream issue:** recheck coverage with listseek, investigate browser/network behavior, check earlier issues, and complete a local blocking test.
+          script: |
+            const fs = require('fs');
+            const issues = await github.paginate(github.rest.issues.listForRepo, {
+              ...context.repo, state: 'all', per_page: 100
+            });
+            const prior = fs.existsSync('data/seen.txt')
+              ? fs.readFileSync('data/seen.txt', 'utf8').split(/\r?\n/).filter(Boolean)
+              : [];
+            const seen = new Set(prior);
+            const marker = /<!-- HAGEZI_REVIEW_DOMAINS_START\s*\n([\s\S]*?)\nHAGEZI_REVIEW_DOMAINS_END -->/;
+            for (const item of issues) {
+              if (item.pull_request) continue;
+              const match = (item.body || '').match(marker);
+              if (!match) continue;
+              for (const domain of match[1].split(/\r?\n/)) {
+                if (domain.trim()) seen.add(domain.trim().toLowerCase());
+              }
+            }
+            fs.mkdirSync('data', {recursive: true});
+            fs.writeFileSync('data/seen.txt', [...seen].sort().join('\n') + '\n');
+            core.info(`Previously reviewed domains: ${seen.size}`);
+      - name: Scan feeds and build review evidence
+        run: python3 scripts/scan.py
+      - name: Create a review issue in THIS repository (only if new candidates exist)
+        uses: actions/github-script@v9
+        with:
+          script: |
+            const fs = require('fs');
+            if (!fs.existsSync('state/pending.json')) {
+              core.info('No candidates. No GitHub issue created.');
+              return;
+            }
+            const queued = JSON.parse(fs.readFileSync('state/pending.json', 'utf8'));
+            const domains = Object.keys(queued).sort();
+            if (!domains.length) {
+              core.info('Empty candidate queue. No issue created.');
+              return;
+            }
+            const report = fs.readFileSync('reports/review.md', 'utf8');
+            const marker = `\n<!-- HAGEZI_REVIEW_DOMAINS_START\n${domains.join('\n')}\nHAGEZI_REVIEW_DOMAINS_END -->`;
+            const date = new Date().toISOString().slice(0,10);
+            const body = report + marker;
+            if (body.length > 64000) throw new Error('Issue body is too long. Reduce --max-queue.');
+            const response = await github.rest.issues.create({
+              ...context.repo,
+              title: `Review ${domains.length} HaGeZi domain candidates (${date})`,
+              body
+            });
+            core.notice(`Created review issue: ${response.data.html_url}`);
