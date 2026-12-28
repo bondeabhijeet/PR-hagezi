@@ -290,7 +290,9 @@ def gemini_error(raw: bytes) -> str:
         if token in raw:
             return token.decode()
     for phrase in ("leaked", "unrestricted", "denied access", "standard api key", "suspended",
-                   "caller does not have permission", "not available", "not supported", "billing",
+                   "caller does not have permission", "free tier is not available for this project",
+                   "free tier", "user location", "not available in your country",
+                   "not available in your region", "model is not available", "not supported", "billing",
                    "service account", "model", "permission_denied"):
         if phrase.encode() in raw.lower():
             return phrase

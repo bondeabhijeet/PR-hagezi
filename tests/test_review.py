@@ -104,3 +104,8 @@ class ReviewTests(TestCase):
             real.unlink()
             with self.assertRaisesRegex(RuntimeError, "No nonempty"):
                 scan.find_coverage(root, set())
+
+    def test_gemini_diagnostic_does_not_repeat_provider_details(self):
+        raw = b'The Gemini API free tier is not available for this project. private-id'
+        self.assertEqual(scan.gemini_error(raw), 'free tier is not available for this project')
+        self.assertEqual(scan.gemini_error(b'private-id'), 'unknown provider error')
