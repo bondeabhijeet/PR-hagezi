@@ -20,14 +20,14 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v6
-      - name: Install dig
-        run: sudo apt-get update -qq && sudo apt-get install -y dnsutils
+      - name: Install dig and YAML parser
+        run: sudo apt-get update -qq && sudo apt-get install -y dnsutils python3-yaml
       - name: Test triage code
         run: python3 -m unittest discover -s tests -v
-      - name: Clone latest HaGeZi adblock lists
+      - name: Clone latest HaGeZi lists
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/hagezi/dns-blocklists.git /tmp/hagezi-dns-blocklists
-          git -C /tmp/hagezi-dns-blocklists sparse-checkout set adblock
+          git -C /tmp/hagezi-dns-blocklists sparse-checkout set adblock wildcard rpz adguard
           echo "HaGeZi commit: $(git -C /tmp/hagezi-dns-blocklists rev-parse --short HEAD)"
       - name: Read previously reviewed domains from this repository's issues
         uses: actions/github-script@v9
@@ -54,7 +54,10 @@ jobs:
             fs.writeFileSync('data/seen.txt', [...seen].sort().join('\n') + '\n');
             core.info(`Previously reviewed domains: ${seen.size}`);
       - name: Scan feeds and build review evidence
-        run: python3 scripts/scan.py
+        env:
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          OPENAI_MODEL: ${{ vars.OPENAI_MODEL }}
+        run: python3 scripts/scan.py --max-queue 10
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9
         with:
