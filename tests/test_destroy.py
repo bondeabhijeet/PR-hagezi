@@ -34,7 +34,7 @@ class DestroyTests(TestCase):
         record = dict(phishdestroy=data, shared=None, dns=dict(records=[], cname=[]))
         with patch.object(scan, "urlopen") as api:
             api.return_value.__enter__.return_value.read.return_value = b'{}'
-            scan.assess(self.host, record, "fake")
+            scan.assess({self.host: record}, "fake")
             payload = json.loads(api.call_args.args[0].data)["contents"][0]["parts"][0]["text"]
             self.assertIn("Example", payload)
             self.assertNotIn("prediction", payload)

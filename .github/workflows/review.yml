@@ -35,11 +35,12 @@ jobs:
         run: |
           python3 - <<'PY'
           from scripts.scan import assess_queue
-          record = {"shared": None, "dns": {"records": [], "cname": []}}
-          assess_queue({"example.org": record})
-          if not record.get("assessment"):
+          queue = {host: {"shared": None, "dns": {"records": [], "cname": []}}
+                   for host in ("example.org", "example.com")}
+          assess_queue(queue)
+          if not all(record.get("assessment") for record in queue.values()):
               raise SystemExit("No Gemini draft returned. Check credentials and model access.")
-          print("Gemini returned a draft.")
+          print("Gemini returned two matched drafts in one batch.")
           PY
   triage:
     if: ${{ !inputs.check_gemini }}

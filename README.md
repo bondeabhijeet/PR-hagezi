@@ -41,11 +41,13 @@ An offline file or custom feed bypasses PhishDestroy lookups. DNS and configured
 
 Create keys in [Google AI Studio](https://aistudio.google.com/apikey). In GitHub go to **Settings → Secrets and variables → Actions → New repository secret**. Name it `GEMINI_API_KEYS`. Paste one key per line in priority order. Commas and semicolons also work. Locally use the same environment variable or `GEMINI_API_KEY` for one key. Never commit keys.
 
-The workflow starts with the first key each run. Invalid credentials, access errors, rate limits, server failures and timeouts trigger a short delay and a retry of the same domain using the next distinct key. Failed keys stay out for the rest of the run. A safety refusal leaves the draft manual. Missing or exhausted keys also leave manual drafts. Up to 10 candidates per run, plus retries. Set the Actions variable `GEMINI_MODEL` to override `gemini-3.5-flash-lite`.
+Each run sends up to ten candidates together in one Gemini request. A key failure retries the whole batch with the next distinct key. No per-domain calls are made. The default is `gemini-4-carbon` with high thinking and Google Search. The optional `GEMINI_MODEL` override must support these features and JSON output. Model usage and individual search queries can incur charges.
+
+Select **Run workflow → Test Gemini** for a two-domain synthetic diagnostic without issue creation. The scanner requires reported search activity and a complete one-to-one mapping of drafts to hosts. Search metadata is batch-wide and cannot prove that every domain had an independent hit. If validation fails, the review uses manual drafts.
 
 [Google quotas apply per project](https://ai.google.dev/gemini-api/docs/rate-limits). Use authorized projects within their limits. Put free projects first if preferred. Paid fallback can incur charges automatically, including on subsequent domains. Omit paid keys to prevent this. Review [Google's data terms](https://ai.google.dev/gemini-api/terms) before mixing tiers.
 
-Each request sends one hostname, public IP answers, observed aliases, shared-host suffix and selected PhishDestroy evidence excluding predictions. The model receives no browsing tools. Its draft appears in the reason field and may be visible publicly in this repository. Verify every claim.
+Each request sends hostnames, public IP answers, observed aliases, shared-host suffix and selected PhishDestroy evidence excluding predictions. Google Search can receive queries about these hosts. Its draft appears in the reason field and may be visible publicly in this repository. Verify every claim.
 
 ## Important limitations
 

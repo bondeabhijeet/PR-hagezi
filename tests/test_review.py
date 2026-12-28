@@ -28,7 +28,7 @@ class ReviewTests(TestCase):
                 return dict(verified=True, checks={}, records=[], cname=["alias.test"] if host == "via.test" else [])
             with patch("sys.argv", args), patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "test"}), \
                     patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
-                    patch.object(scan, "assess", return_value="Needs observation") as ai:
+                    patch.object(scan, "assess", return_value={"notparent.test":"Needs observation"}) as ai:
                 git.return_value.returncode = 0
                 git.return_value.stdout = "123"
                 scan.main()
@@ -50,25 +50,38 @@ class ReviewTests(TestCase):
         record = dict(shared=None, sources=["https://secret.example/key"], dns=dict(records=[], cname=[]))
         with patch.object(scan, "urlopen") as api:
             response = api.return_value.__enter__.return_value
-            response.read.return_value = json.dumps({"candidates": [
-                {"finishReason": "STOP", "content": {"parts": [{"text": "check\n``` @someone"}]}}]})
-            result = scan.assess("host.test", record, "test")
-            self.assertNotIn("secret.example", api.call_args.args[0].data.decode())
-            self.assertNotIn("`", result)
-            self.assertNotIn("@", result)
+            def run(rows, queries):
+                response.read.return_value = json.dumps({"candidates": [{
+                    "finishReason": "STOP", "groundingMetadata": {"webSearchQueries": queries},
+                    "content": {"parts": [{"text": json.dumps(rows)}]}}]})
+                return scan.assess({"host.test":record, "other.test":record}, "test")
+            rows = [{"hostname":"other.test", "reason":"other.test evidence"},
+                    {"hostname":"host.test", "reason":"host.test @someone"}]
+            result = run(rows, ["search"])
+            api.assert_called_once()
+            payload = json.loads(api.call_args.args[0].data)
+            self.assertEqual(len(json.loads(payload["contents"][0]["parts"][0]["text"])), 2)
+            self.assertEqual(payload["tools"], [{"googleSearch": {}}])
+            self.assertNotIn("secret.example", str(payload))
+            self.assertNotIn("@", result["host.test"])
+            self.assertEqual(run(rows, []), {})
+            self.assertEqual(run(rows[:1], ["search"]), {})
+            self.assertEqual(run(rows[:1]*2, ["search"]), {})
+            rows[0]["reason"] = "host.test evidence"
+            self.assertEqual(run(rows, ["search"]), {})
 
     @patch("scripts.scan.time.sleep")
-    def test_failover_retries_same_host_and_keeps_working_key(self, sleep):
+    def test_failover_retries_whole_batch(self, sleep):
         from io import BytesIO
         from urllib.error import HTTPError
         queue = {"a.test": {}, "b.test": {}}
         failures = [HTTPError("url", 400, "", {}, BytesIO(b"API_KEY_INVALID")),
                     HTTPError("url", 429, "", {}, None), TimeoutError()]
         with patch.object(scan.os, "environ", {"GEMINI_API_KEYS": "one\none,two; three four"}), \
-                patch.object(scan, "assess", side_effect=failures + ["A", "B"]) as ai:
+                patch.object(scan, "assess", side_effect=failures + [{"a.test":"A","b.test":"B"}]) as ai:
             scan.assess_queue(queue)
-        self.assertEqual([(c.args[0], c.args[2]) for c in ai.call_args_list],
-                         [("a.test", k) for k in ("one", "two", "three", "four")] + [("b.test", "four")])
+        self.assertEqual([c.args[1] for c in ai.call_args_list], ["one","two","three","four"])
+        self.assertTrue(all(c.args[0] is queue for c in ai.call_args_list))
         self.assertEqual(queue["a.test"]["assessment"], "A")
         self.assertEqual(queue["b.test"]["assessment"], "B")
 
