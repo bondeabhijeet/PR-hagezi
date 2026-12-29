@@ -39,6 +39,10 @@ def exclusion(evidence, now=None):
     return None
 
 
+class DomainMismatch(ValueError):
+    """The API returned evidence for a different hostname."""
+
+
 def fetch(endpoint, host):
     request = Request(f"{BASE}/{endpoint}?domain={host}",
                       headers={"User-Agent": "hagezi-review-workflow/0.2", "Accept": "application/json"})
@@ -47,8 +51,10 @@ def fetch(endpoint, host):
     if len(raw) > 2_000_000:
         raise ValueError("Oversized PhishDestroy response")
     data = json.loads(raw)
-    if not isinstance(data, dict) or data.get("domain") != host:
-        raise ValueError("PhishDestroy response domain mismatch")
+    if not isinstance(data, dict) or not isinstance(data.get("domain"), str):
+        raise ValueError("Missing PhishDestroy response domain")
+    if data["domain"] != host:
+        raise DomainMismatch("PhishDestroy response domain mismatch")
     return data
 
 

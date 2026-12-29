@@ -425,6 +425,9 @@ def main() -> int:
         if use_destroy:
             try:
                 evidence = destroy.collect(host)
+            except destroy.DomainMismatch:
+                reasons["DOMAIN_MISMATCH"] += 1
+                continue
             except (OSError, ValueError) as exc:
                 if isinstance(exc, HTTPError) and exc.code in (404, 410):
                     reasons["NO_CURRENT_RECORD"] += 1

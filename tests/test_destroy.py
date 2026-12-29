@@ -4,6 +4,16 @@ from scripts import destroy, scan
 
 
 class DestroyTests(TestCase):
+    def test_parent_response_is_a_candidate_mismatch(self):
+        with patch.object(destroy, "urlopen") as api:
+            response = api.return_value.__enter__.return_value
+            response.read.return_value = b'{"domain":"example.org"}'
+            with self.assertRaises(destroy.DomainMismatch):
+                destroy.collect("www.example.org")
+            response.read.return_value = b'{"error":"unavailable"}'
+            with self.assertRaisesRegex(ValueError, "Missing"):
+                destroy.collect("www.example.org")
+
     host = "a.example.org"
     verdict = dict(threat=True, active=True, serving=True, matched_domain=host,
                    lists={"primary_content": True}, liveness_checked_at="2026-12-28")
