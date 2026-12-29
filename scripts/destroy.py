@@ -1,9 +1,42 @@
 """Read-only PhishDestroy evidence. Never fetch URLs returned by the API."""
 import json
+import re
+from datetime import datetime, timedelta, timezone
 from urllib.request import Request, urlopen
 
 BASE = "https://api.destroy.tools/v1"
 FEED = BASE + "/feed/primary_content.txt"
+
+WARNING = re.compile(
+    r"suspected phishing|phishing (?:warning|detected|site ahead)|deceptive site|"
+    r"security warning|blocked|suspended|taken down|disabled|not found|"
+    r"access denied|just a moment|attention required|verify you are human|"
+    r"domain (?:parked|for sale)|site unavailable|error (?:403|404|5\d\d)", re.I)
+
+
+def exclusion(evidence, now=None):
+    """Require recent positive page observations, not just a recent API response."""
+    now = now or datetime.now(timezone.utc)
+    listing = evidence["listing"]
+    life = evidence.get("lifecycle", {})
+    profile = evidence.get("profile", {})
+    if evidence.get("infrastructure", {}).get("shared_platform") or profile.get("ip_platform"):
+        return "SHARED_PLATFORM"
+    if (listing.get("liveness") != "serving" or life.get("site_status") != "alive"
+            or life.get("http_status") != 200 or life.get("killed_at")
+            or profile.get("site_status", "alive") != "alive" or profile.get("killed_at")):
+        return "PAGE_NOT_CONFIRMED"
+    for stamp, hours in ((listing.get("liveness_checked_at"), 6), (life.get("last_alive"), 24)):
+        try:
+            age = now - datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+        except (AttributeError, TypeError, ValueError, OverflowError):
+            return "MISSING_PAGE_TIMESTAMP"
+        if not timedelta(0) <= age <= timedelta(hours=hours):
+            return "STALE_PAGE"
+    title = evidence.get("page_title")
+    if not title or WARNING.search(title):
+        return "WARNING_OR_UNKNOWN_PAGE"
+    return None
 
 
 def fetch(endpoint, host):
@@ -55,7 +88,7 @@ def collect(host):
     }
     # The investigation can borrow intelligence from a parent or www variant.
     if investigation.get("intel_domain") in (None, host):
-        result["profile"] = select(investigation.get("profile"), "brand brand_evidence category kit drainer vt_detections vt_vendors gsb_flagged blocklist_hits detected last_alive site_status")
+        result["profile"] = select(investigation.get("profile"), "brand brand_evidence category kit drainer vt_detections vt_vendors gsb_flagged blocklist_hits detected last_alive site_status killed_at ip_platform")
         result["infrastructure"] = select(investigation.get("infrastructure"), "shared_platform cloudflare known_phishing_on_ip")
         result["registration"] = select(investigation.get("registration"), "created registrar age_days")
     prediction = investigation.get("assessment")
@@ -68,6 +101,9 @@ def collect(host):
     detail = fetch("intel", host)
     intel = detail.get("intel")
     if detail.get("found") is True and isinstance(intel, dict) and intel.get("domain") == host:
+        fingerprint = intel.get("fingerprint")
+        if isinstance(fingerprint, dict) and isinstance(fingerprint.get("page_title"), str):
+            result["page_title"] = " ".join(fingerprint["page_title"].split())[:512]
         for section, fields in {
             "classification": "target_brand scam_type kit_name drainer_type",
             "reputation": "vt_detections vt_vendors gsb_flagged blocklist_hits blocklist_count",

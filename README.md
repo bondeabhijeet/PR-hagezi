@@ -42,7 +42,8 @@ An offline file or custom feed bypasses PhishDestroy lookups. DNS checks still r
 - Feed inclusion + working DNS **does not prove maliciousness**. Do not forward an auto-generated review issue as a completed HaGeZi report.
 - Broad TLD rules and modifiers can suppress legitimate candidates. Regex, embedded wildcards, IP lists and client-specific rule precedence are not evaluated fully. Review [HaGeZi listseek](https://hagezi-mirror.dnsbunker.org/listseek.php) to verify all formats, parent rules, CNAMEs, allowlists, and list variants.
 - The script does not visit risky pages or run VirusTotal, URLhaus, ThreatFox, RDAP or previous HaGeZi-issue search.
-- A domain on shared hosting may be legitimate; the report flags common shared-host suffixes for extra scrutiny.
+- Known shared-host suffixes (including Workers and Pages) are excluded on both hostnames and CNAMEs. The default workflow also skips provider-flagged platforms, missing records, takedowns, and missing or warning-like page titles.
+- PhishDestroy must report serving content within six hours and an alive HTTP 200 observation within 24 hours. These conservative thresholds may omit valid candidates. Stored titles can be stale. Before submitting, confirm actual content in a recent isolated scan. Never bypass a provider warning. Custom feeds do not include PhishDestroy checks.
 - HaGeZi's denylist issue template requires details about which website/app contacted the domain and local multiday blocking without breakage. These remain explicitly unverified until you investigate them.
 - The workflow does not persist failed/covered domains. It rotates the sample and avoids re-reporting only domains already included in generated review issues.
 

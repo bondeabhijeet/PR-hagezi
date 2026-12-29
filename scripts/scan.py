@@ -253,8 +253,8 @@ def issue_draft(domain: str, record: dict) -> list[str]:
     if record.get("phishdestroy"):
         listing = record["phishdestroy"]["listing"]
         fields["reason"] = (f"PhishDestroy lists {domain} in its primary feed and reports it serving "
-                            f"content (checked {str(listing.get('checked_at', 'at scan time')).replace(chr(96), chr(39))}). "
-                            "Verify the reported behavior before submission.")
+                            f"content (checked {str(listing.get('liveness_checked_at', 'time unknown')).replace(chr(96), chr(39))}). "
+                            "A successful response can still be a warning page. Verify the actual content before submission.")
     for field in form["body"]:
         if field["type"] == "markdown":
             continue
@@ -287,7 +287,7 @@ def markdown_report(queue: dict[str, dict], commit: str, count: int, feed: str, 
     if not queue:
         header.append("| No pending domains | — | — |")
     header.extend(["", "## What the reviewer still must do", "", 
-        "- Confirm the domain is still active and that the page/network behavior supports phishing/scam classification.",
+        "- **Before reporting**, inspect a recent isolated scan of the exact host. Confirm the phishing content itself is reachable. Skip warnings, takedowns, parking pages and uncertain results. Never bypass a warning.",
         "- Check HaGeZi [listseek](https://hagezi-mirror.dnsbunker.org/listseek.php) for fresh, all-list and CNAME coverage.",
         "- Search earlier [GitHub issues](https://github.com/hagezi/dns-blocklists/issues), including rejected and allowlisted entries.",
         "- Locally block the exact hostname for several days and confirm no breakage; do not tick this requirement without testing.",
@@ -404,6 +404,9 @@ def main() -> int:
             if reasons["DNS_NOT_VERIFIED"] <= 5:
                 print(f"SKIP host={host} reason=DNS_NOT_VERIFIED statuses={json.dumps(results[host]['checks'], sort_keys=True)}")
             continue
+        if any(shared_host(name) for name in [host, *dns["cname"]]):
+            reasons["SHARED_HOST"] += 1
+            continue
         blocked, cautions = classify_coverage(host, dns, matches)
         if blocked:
             reasons["ALREADY_BLOCKED"] += 1
@@ -423,12 +426,19 @@ def main() -> int:
             try:
                 evidence = destroy.collect(host)
             except (OSError, ValueError) as exc:
+                if isinstance(exc, HTTPError) and exc.code in (404, 410):
+                    reasons["NO_CURRENT_RECORD"] += 1
+                    continue
                 print(f"PhishDestroy lookup failed for {host}: {exc}. Stopping lookups.")
                 if not queue:
                     raise
                 break
             if not evidence:
                 reasons["UNCONFIRMED_OR_PARENT"] += 1
+                continue
+            reason = destroy.exclusion(evidence)
+            if reason:
+                reasons[reason] += 1
                 continue
         queue[host] = {
             "dns": dns,

@@ -19,13 +19,13 @@ class ReviewTests(TestCase):
                 (root / name).mkdir()
                 (root / name / "list.txt").write_text(rules)
             feed = root / "feed"
-            feed.write_text("a.actor\nx.agency\na.parent.test\nsafe.test\nknown.test\nvia.test\nnotparent.test")
+            feed.write_text("a.actor\nx.agency\na.parent.test\nsafe.test\nknown.test\nvia.test\ncloud-shared-preview.pre-signen.workers.dev\naliasplatform.test\nnotparent.test")
             queue, report = root / "queue", root / "report"
             args = ["scan", "--hagezi-dir", folder, "--feed-file", str(feed),
                     "--queue-file", str(queue), "--report-file", str(report),
                     "--seen-file", str(root / "seen")]
             def dns(host):
-                return dict(verified=True, checks={}, records=[], cname=["alias.test"] if host == "via.test" else [])
+                return dict(verified=True, checks={}, records=[], cname={"via.test": ["alias.test"], "aliasplatform.test": ["tenant.pages.dev"]}.get(host, []))
             with patch("sys.argv", args), patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
                     patch.object(scan, "urlopen") as http:
                 git.return_value.returncode = 0

@@ -6,7 +6,7 @@ from scripts import destroy, scan
 class DestroyTests(TestCase):
     host = "a.example.org"
     verdict = dict(threat=True, active=True, serving=True, matched_domain=host,
-                   lists={"primary_content": True}, checked_at="2026-12-28")
+                   lists={"primary_content": True}, liveness_checked_at="2026-12-28")
 
     def test_requires_consistent_exact_serving_verdicts(self):
         for change in ({"matched_domain": "example.org"}, {"active": False},
@@ -44,3 +44,21 @@ class DestroyTests(TestCase):
             data = destroy.collect(self.host)
         self.assertNotIn("profile", data)
         self.assertNotIn("evidence", data)
+
+    def test_reject_warning_shared_and_stale_pages_even_with_http_200(self):
+        from datetime import datetime, timezone
+        now = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
+        listing = dict(liveness="serving", liveness_checked_at=now.isoformat())
+        life = dict(site_status="alive", http_status=200, last_alive=now.isoformat())
+        good = dict(listing=listing, lifecycle=life, page_title="Sign in")
+        self.assertIsNone(destroy.exclusion(good, now))
+        for change in (
+            dict(page_title="Suspected Phishing | Cloudflare"), dict(page_title=""),
+            dict(infrastructure={"shared_platform": True}), dict(profile={"ip_platform": True}),
+            dict(lifecycle=dict(life, http_status=403)), dict(lifecycle=dict(life, killed_at="today")),
+            dict(lifecycle=dict(life, last_alive="2026-12-27T11:59:00Z")),
+            dict(listing=dict(listing, liveness_checked_at="2026-12-28T05:59:00Z")),
+            dict(listing=dict(listing, liveness_checked_at=None)), dict(lifecycle={}),
+        ):
+            with self.subTest(change=change):
+                self.assertIsNotNone(destroy.exclusion({**good, **change}, now))
