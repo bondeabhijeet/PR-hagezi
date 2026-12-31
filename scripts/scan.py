@@ -23,9 +23,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 if __package__:
-    from . import destroy
+    from . import destroy, observations
 else:
-    import destroy
+    import destroy, observations
 
 FEED_URL = destroy.FEED
 COMMUNITY = destroy.BASE + "/feed/community_content.txt"
@@ -74,7 +74,7 @@ def domains_in_feed(text: str) -> list[str]:
     return result
 
 
-def parse_source(url, raw):
+def parse_source(url, raw, paths=None):
     if url == OPENPHISH:
         hosts = []
         for line in raw.splitlines():
@@ -83,6 +83,8 @@ def parse_source(url, raw):
                 if parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None:
                     parsed.port  # Reject malformed ports.
                     hosts.append(parsed.hostname)
+                    if paths is not None:
+                        paths.setdefault(normalize(parsed.hostname), set()).add(parsed.path or "/")
             except ValueError:
                 continue
         return domains_in_feed("\n".join(hosts))
@@ -128,7 +130,7 @@ def sample_sources(sources, seen, limit, seed):
     return result + primary_slots
 
 
-def get_feed(url: str, file: str | None) -> list[str]:
+def get_feed(url: str, file: str | None, paths=None) -> list[str]:
     if file:
         raw = Path(file).read_text(encoding="utf-8", errors="replace")
     else:
@@ -143,7 +145,7 @@ def get_feed(url: str, file: str | None) -> list[str]:
         if len(content) > 15_000_000:
             raise RuntimeError(f"Feed too large to process safely (>15 MB): {url}")
         raw = content.decode("utf-8", errors="replace")
-    domains = domains_in_feed(raw) if file else parse_source(url, raw)
+    domains = domains_in_feed(raw) if file else parse_source(url, raw, paths)
     if not domains and not file:
         raise RuntimeError("Feed contained data but no valid hostnames; check format/status instead of silently succeeding")
     return domains
@@ -316,6 +318,11 @@ def issue_draft(domain: str, record: dict) -> list[str]:
         fields["reason"] = (f"PhishDestroy lists {domain} in its {record.get('tier', 'primary')} feed and reports it serving "
                             f"content (checked {str(listing.get('liveness_checked_at', 'time unknown')).replace(chr(96), chr(39))}). "
                             "A successful response can still be a warning page. Verify the actual content before submission.")
+    if record.get("observation"):
+        obs = record["observation"]
+        fields["reason"] = (f"{obs['source']} lists {domain}. A public urlscan observation at "
+                            f"{obs['observed']} recorded HTTP 200 on the same host. "
+                            f"{obs['review']} Confirm the behavior before submitting.")
     for field in form["body"]:
         if field["type"] == "markdown":
             continue
@@ -372,6 +379,10 @@ def markdown_report(queue: dict[str, dict], commit: str, count: int, feed: str, 
         ])
         if record.get("phishdestroy"):
             header.extend(destroy.render(domain, record["phishdestroy"]))
+        if record.get("observation"):
+            obs = record["observation"]
+            header.extend([f"- [Public urlscan record](https://urlscan.io/result/{obs['id']}/) "
+                           f"from {obs['observed']} · HTTP 200 · {obs['source']}", ""])
         header.extend(issue_draft(domain, record))
     return "\n".join(header) + "\n"
 
@@ -389,6 +400,22 @@ def classify_coverage(host: str, dns: dict, matches: dict) -> tuple[list[dict], 
             details = ", ".join(f"{x['file']}:{x['line']} {x['rule']}" for x in entries[:4])
             cautions.append(f"{target}: {status} ({details})")
     return blocking, cautions
+
+
+def external_evidence(host, sources, observation, paths):
+    instructions = {
+        OPENPHISH: "The reported path matched. Check for impersonation or credential collection.",
+        CERT_PL: "Check the reported fraud warning against the actual offer or payment flow.",
+        METAMASK: "Verify the wallet or Web3 impersonation claim without connecting a wallet.",
+    }
+    for source in CATEGORIES:
+        if source not in sources:
+            continue
+        required = paths.get(host, set()) if source == OPENPHISH else None
+        result = observations.validate(host, observation, destroy.WARNING, required)
+        if result:
+            return dict(result, source=CATEGORIES[source], review=instructions[source])
+    return None
 
 
 def main() -> int:
@@ -421,12 +448,13 @@ def main() -> int:
 
     urls = a.feed_url or (["offline-file"] if a.feed_file else DEFAULT_FEEDS)
     feed_sources: dict[str, list[str]] = {}
+    paths = {}
     successful_feeds = 0
     for i, url in enumerate(urls):
         if i and a.feed_url and not a.feed_file:
             time.sleep(10)  # Feed publisher asks clients to space downloads.
         try:
-            hostnames = get_feed(url, a.feed_file)
+            hostnames = get_feed(url, a.feed_file, paths)
         except (RuntimeError, OSError, ValueError) as exc:
             print(f"FEED_WARNING source={url} error={exc}", flush=True)
             continue
@@ -437,13 +465,6 @@ def main() -> int:
     if not successful_feeds:
         raise RuntimeError("All threat feeds failed; cannot evaluate candidates")
 
-    use_destroy = not a.feed_file and any(url in DEFAULT_FEEDS for url in urls)
-    if use_destroy and not a.feed_url:
-        # External matches provide context. Never promote a bare third-party indicator.
-        feed_sources = {host: links for host, links in feed_sources.items()
-                        if FEED_URL in links or COMMUNITY in links}
-        if not feed_sources:
-            raise RuntimeError("No serving-content feeds available")
     feed = list(feed_sources)
     unseen = set(feed) - previous_seen
     incoming = sample_sources(feed_sources, previous_seen, a.max_check, os.getenv("GITHUB_RUN_ID", "local"))
@@ -462,6 +483,7 @@ def main() -> int:
 
     queue: dict[str, dict] = {}
     reasons = Counter()
+    eligible = []
     for host in incoming:
         dns = active.get(host)
         if dns is None:
@@ -484,6 +506,19 @@ def main() -> int:
             if reasons["EXCEPTION_OR_AMBIGUOUS"] <= 5:
                 print(f"SKIP host={host} reason={cautions[0]}")
             continue
+        eligible.append(host)
+
+    external = [host for host in eligible if any(url in CATEGORIES for url in feed_sources[host])]
+    scans = observations.lookup(external) if external and not a.feed_file else {}
+    for host in eligible:
+        dns = active[host]
+        cautions = []
+        links = feed_sources[host]
+        observation = external_evidence(host, links, scans.get(host), paths)
+        use_destroy = not a.feed_file and not observation and (FEED_URL in links or COMMUNITY in links)
+        if not a.feed_file and not observation and not use_destroy and host in external:
+            reasons["NO_RECENT_CATEGORY_EVIDENCE"] += 1
+            continue
         if len(queue) >= a.max_queue:
             reasons["QUEUE_LIMIT"] += 1
             continue
@@ -498,10 +533,9 @@ def main() -> int:
                 if isinstance(exc, HTTPError) and exc.code in (404, 410):
                     reasons["NO_CURRENT_RECORD"] += 1
                     continue
-                print(f"PhishDestroy lookup failed for {host}: {exc}. Stopping lookups.")
-                if not queue:
-                    raise
-                break
+                print(f"PhishDestroy lookup failed for {host}: {exc}")
+                reasons["LOOKUP_ERROR"] += 1
+                continue
             if not evidence:
                 reasons["UNCONFIRMED_OR_PARENT"] += 1
                 continue
@@ -515,9 +549,13 @@ def main() -> int:
             "sources": feed_sources[host],
             "coverage_warnings": cautions,
         }
+        if observation:
+            queue[host]["observation"] = observation
         if use_destroy:
             queue[host]["phishdestroy"] = evidence
             queue[host]["tier"] = tier
+    print("VALIDATED_BY", dict(Counter(r.get("observation", {}).get("source", r.get("tier", "custom"))
+                                       for r in queue.values())))
     print(f"FILTER_STATS={json.dumps(dict(sorted(reasons.items())))} eligible={len(queue)}", flush=True)
 
     Path(a.queue_file).parent.mkdir(parents=True, exist_ok=True)

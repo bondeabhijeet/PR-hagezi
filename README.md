@@ -10,7 +10,7 @@ Every six hours (or on manual Run workflow):
 3. Rotate the selection of up to 300 unseen domains for each GitHub Actions run, preventing the first 300 of a large active feed from being checked forever.
 4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
 5. Scan HaGeZi's adblock, wildcard, RPZ and AdGuard text files at one commit. Check each hostname and observed CNAME through its parents and TLD. Skip blocks, allowlist entries, exceptions and conflicting matches before drafting.
-6. Retrieve PhishDestroy evidence for remaining candidates. Build each review draft directly from the evidence and the issue template.
+6. Validate remaining hosts against their own source and recent page evidence. Build each review draft directly from the evidence and the issue template.
 7. Create one review issue here for up to 15 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
 The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
@@ -31,7 +31,7 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 | [CERT Polska](https://hole.cert.pl/domains/v2/domains.txt) | Fraud warnings. Accept domain names only. |
 | [MetaMask](https://github.com/MetaMask/eth-phishing-detect) | Web3 risk. Accept explicit blacklist entries, exclude allowed names and descendants, ignore fuzzy matches. |
 
-The default scan reserves half the sample for random unseen primary entries when available and interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. External lists supply context and sampling priority. Every candidate must also appear in a PhishDestroy serving feed. Community-only candidates need two distinct vendor names from the exact-host VirusTotal detection list. These are review signals, not proof of abuse. Missing optional feeds are logged. If neither serving feed loads, the scan stops.
+The default scan reserves half the sample for random unseen primary entries when available and interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. Each specialist feed can qualify independently, even if both PhishDestroy feeds fail. After DNS, shared-host and HaGeZi checks, the scanner searches existing public [urlscan observations](https://urlscan.io/docs/search/) in hostname batches. It never submits scans. The latest returned observation must be within six hours, have HTTP 200, an exact submitted and final host, and a nonempty title without known warning indicators. OpenPhish also requires both paths to match a reported path. URL query strings are discarded. Missing observations, quota limits and warning pages can reduce coverage. A host in multiple feeds needs one qualifying evidence route and appears only once.
 
 ## PhishDestroy evidence
 
@@ -43,9 +43,9 @@ The [API reference](https://api.destroy.tools/) and [OpenAPI contract](https://a
 | `/v1/investigate` | Require the same verdict. Extract brand evidence, registration and hosting context. Keep predictions separately for reviewers. |
 | `/v1/intel` | Add available classification, vendor detections, HTTP status, lifecycle, case and URLScan identifiers for the exact host. |
 
-Each draft includes source links and selected observations. The full selected fields are in `state/pending.json` during the run. Related domains, campaign members, raw HTML, screenshot links and generated analyst prose are excluded. A brand match does not identify the referring app. On API failure the scanner stops lookups and uses only completed candidates, failing the run if none completed. Oversized reports defer trailing candidates without marking them seen.
+Each draft includes source links and selected observations. The full selected fields are in `state/pending.json` during the run. Related domains, campaign members, raw HTML, screenshot links and generated analyst prose are excluded. A brand match does not identify the referring app. Community-only PhishDestroy entries require two distinct vendor detections. A missing record skips the affected candidate. Oversized reports defer trailing candidates without marking them seen.
 
-An offline file or custom feed bypasses PhishDestroy lookups. DNS checks still run. To use the default source locally, run `python3 scripts/scan.py` after checkout below.
+An offline file or unrecognized custom feed bypasses provider lookups. DNS checks still run. To use the default source locally, run `python3 scripts/scan.py` after checkout below.
 
 ## Important limitations
 

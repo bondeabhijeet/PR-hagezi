@@ -48,3 +48,56 @@ class SourceTests(TestCase):
         self.assertEqual(len(set(picked)), 100)
         self.assertGreaterEqual(sum(scan.FEED_URL in data[h] for h in picked), 50)
         self.assertEqual({data[h][0] for h in picked}, set(scan.DEFAULT_FEEDS))
+
+class IndependentEvidenceTests(TestCase):
+    def setUp(self):
+        from datetime import datetime, timezone
+        self.host = "host.test"
+        page = dict(domain=self.host, url="https://host.test/login", title="Example", status=200)
+        task = dict(domain=self.host, url=page["url"], uuid="aaaa1111-1111-1111-1111-111111111111")
+        self.obs = datetime.now(timezone.utc), dict(page=page, task=task)
+
+    def test_openphish_needs_matching_path(self):
+        paths = {}
+        scan.parse_source(scan.OPENPHISH, "https://host.test/login?token=hidden", paths)
+        self.assertEqual(paths, {self.host: {"/login"}})
+        self.assertTrue(scan.external_evidence(self.host, [scan.OPENPHISH], self.obs, paths))
+        self.obs[1]["page"]["url"] = "https://host.test/"
+        self.assertIsNone(scan.external_evidence(self.host, [scan.OPENPHISH], self.obs, paths))
+
+    def test_stale_warning_redirect_and_error_are_excluded(self):
+        from datetime import timedelta
+        for source in scan.CATEGORIES:
+            for change in (dict(status=403), dict(title="Suspected Phishing"), dict(domain="other.test")):
+                changed = dict(self.obs[1], page={**self.obs[1]["page"], **change})
+                self.assertIsNone(scan.external_evidence(self.host, [source], (self.obs[0], changed),
+                                                         {self.host: {"/login"}}))
+            old = self.obs[0] - timedelta(hours=7), self.obs[1]
+            self.assertIsNone(scan.external_evidence(self.host, [source], old, {self.host: {"/login"}}))
+
+    def test_specialist_feeds_work_with_both_destroy_feeds_offline(self):
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        def feed(url, file, paths):
+            if url not in scan.CATEGORIES:
+                raise OSError("offline")
+            paths[self.host] = {"/login"}
+            return [self.host]
+        with TemporaryDirectory() as folder:
+            queue = Path(folder) / "queue"
+            report = Path(folder) / "report"
+            args = ["scan", "--queue-file", str(queue), "--report-file", str(report)]
+            with patch("sys.argv", args), patch.object(scan, "get_feed", feed), \
+                    patch.object(scan.subprocess, "run") as git, patch.object(destroy, "collect") as collect, \
+                    patch.object(scan, "verify_dns", return_value=dict(verified=True, checks={}, records=[], cname=[])), \
+                    patch.object(scan, "scan_checkout", return_value=({}, 1)), \
+                    patch.object(scan.observations, "lookup", return_value={self.host: self.obs}):
+                git.return_value.returncode = 0
+                git.return_value.stdout = "123"
+                for source in scan.CATEGORIES:
+                    with patch.object(scan, "DEFAULT_FEEDS", [scan.FEED_URL, scan.COMMUNITY, source]):
+                        scan.main()
+                        self.assertEqual(json.loads(queue.read_text())[self.host]["observation"]["source"],
+                                         scan.CATEGORIES[source])
+                        self.assertIn("urlscan.io/result/", report.read_text(encoding="utf8"))
+                collect.assert_not_called()
