@@ -4,7 +4,7 @@ This scheduled GitHub Actions workflow finds potentially missing phishing domain
 
 ## How it works
 
-Every six hours (or on manual Run workflow):
+Every three hours (or on manual Run workflow):
 1. Read domains already posted in previously generated review issues (including closed issues), to avoid repeated proposals.
 2. Download [PhishDestroy primary_content](https://api.destroy.tools/v1/feed/primary_content.txt), and [community_content](https://api.destroy.tools/v1/feed/community_content.txt), plus the public sources below. No keys are required.
 3. Sample up to 12,000 unseen names. Filter shared hosts and existing HaGeZi blocks, parent and TLD rules, exceptions and conflicts across adblock, wildcard, RPZ and AdGuard lists.
