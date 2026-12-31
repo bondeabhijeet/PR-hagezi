@@ -7,13 +7,13 @@ This scheduled GitHub Actions workflow finds potentially missing phishing domain
 Every six hours (or on manual Run workflow):
 1. Read domains already posted in previously generated review issues (including closed issues), to avoid repeated proposals.
 2. Download [PhishDestroy primary_content](https://api.destroy.tools/v1/feed/primary_content.txt), and [community_content](https://api.destroy.tools/v1/feed/community_content.txt), plus the public sources below. No keys are required.
-3. Rotate the selection of up to 300 unseen domains for each GitHub Actions run, preventing the first 300 of a large active feed from being checked forever.
-4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
-5. Scan HaGeZi's adblock, wildcard, RPZ and AdGuard text files at one commit. Check each hostname and observed CNAME through its parents and TLD. Skip blocks, allowlist entries, exceptions and conflicting matches before drafting.
+3. Sample up to 12,000 unseen names. Filter shared hosts and existing HaGeZi blocks, parent and TLD rules, exceptions and conflicts across adblock, wildcard, RPZ and AdGuard lists.
+4. Select up to 600 remaining names for system and Cloudflare DNS verification. Both stages rotate samples and balance source groups.
+5. Recheck observed CNAMEs against shared hosting and the same HaGeZi checkout.
 6. Validate remaining hosts against their own source and recent page evidence. Build each review draft directly from the evidence and the issue template.
 7. Create one review issue here for up to 15 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
-The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
+Logs distinguish local screening, DNS sampling, validation source and rejection counts. Recent public observations are processed first. PhishDestroy lookups stop after eight minutes or five lookup errors to leave time for the report.
 
 ## Setup
 
@@ -30,6 +30,11 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 | [OpenPhish](https://github.com/openphish/public_feed) | Phishing URLs. Retain the exact HTTP(S) hostname only. |
 | [CERT Polska](https://hole.cert.pl/domains/v2/domains.txt) | Fraud warnings. Accept domain names only. |
 | [MetaMask](https://github.com/MetaMask/eth-phishing-detect) | Web3 risk. Accept explicit blacklist entries, exclude allowed names and descendants, ignore fuzzy matches. |
+| [Phishunt](https://github.com/0xDanielLopez/phishunt-feed) | Rolling phishing snapshot. Use exact hosts rather than collapsed registrable domains. |
+| [Phishing Army](https://phishing.army/) | Standard phishing list. Skip comments and invalid names. |
+| [Phishing.Database](https://phish.co.za/latest/phishing-domains-ACTIVE.txt) | Active domain list. Require separate recent page evidence. |
+| [Scam Sniffer](https://github.com/scamsniffer/scam-database) | Web3 risk. Parse explicit JSON domain entries only. |
+| [TweetFeed](https://tweetfeed.live/) | Today's domain indicators tagged #phishing. Exclude URLs, IPs, hashes and unrelated tags. |
 
 The default scan reserves half the sample for random unseen primary entries when available and interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. Each specialist feed can qualify independently, even if both PhishDestroy feeds fail. After DNS, shared-host and HaGeZi checks, the scanner searches existing public [urlscan observations](https://urlscan.io/docs/search/) in hostname batches. It never submits scans. The latest returned observation must be within six hours, have HTTP 200, an exact submitted and final host, and a nonempty title without known warning indicators. OpenPhish also requires both paths to match a reported path. URL query strings are discarded. Missing observations, quota limits and warning pages can reduce coverage. A host in multiple feeds needs one qualifying evidence route and appears only once.
 

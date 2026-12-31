@@ -54,7 +54,7 @@ jobs:
             fs.writeFileSync('data/seen.txt', [...seen].sort().join('\n') + '\n');
             core.info(`Previously reviewed domains: ${seen.size}`);
       - name: Scan feeds and build review evidence
-        run: python3 scripts/scan.py --max-queue 15
+        run: python3 scripts/scan.py --max-check 600 --max-queue 15
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9
         with:

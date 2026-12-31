@@ -5,6 +5,27 @@ from scripts import scan, destroy
 
 
 class SourceTests(TestCase):
+    def test_tweetfeed_only_explicit_phishing_domains(self):
+        raw = ("date,user,domain,a.test,#Phishing #example,link\n"
+               "date,user,domain,b.test,#malware,link\n"
+               "date,user,domain,c.test,#phishingtest,link\n"
+               "date,user,url,https://d.test/login,#phishing,link\n"
+               "date,user,ip,192.0.2.1,#phishing,link")
+        self.assertEqual(scan.parse_source(scan.TWEETFEED, raw), ["a.test"])
+
+    def test_web3_json_requires_domain_array(self):
+        names = ["A.test", "a.test", "*.test", "https://b.test/", "127.0.0.1"]
+        self.assertEqual(scan.parse_source(scan.SCAMSNIFFER, json.dumps(names)), ["a.test"])
+        for value in ({}, [None]):
+            with self.assertRaises(ValueError):
+                scan.parse_source(scan.SCAMSNIFFER, json.dumps(value))
+
+    def test_domain_feeds_preserve_subdomains(self):
+        for url in (scan.PHISHUNT, scan.ARMY, scan.DATABASE):
+            with self.subTest(url=url):
+                raw = "# comment\nlogin.Example.org\nhttps://bad.test\n127.0.0.1"
+                self.assertEqual(scan.parse_source(url, raw), ["login.example.org"])
+
     def test_phishing_urls_keep_only_exact_host(self):
         raw = ("https://A.Example.org/login?token=secret\nhttp://a.example.org:80/x\n"
                "https://user@bad.example\nhttp://127.0.0.1\nftp://bad.test\nhttps://a.test:bad")

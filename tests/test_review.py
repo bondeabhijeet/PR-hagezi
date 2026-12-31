@@ -24,13 +24,16 @@ class ReviewTests(TestCase):
             args = ["scan", "--hagezi-dir", folder, "--feed-file", str(feed),
                     "--queue-file", str(queue), "--report-file", str(report),
                     "--seen-file", str(root / "seen")]
+            checked = set()
             def dns(host):
+                checked.add(host)
                 return dict(verified=True, checks={}, records=[], cname={"via.test": ["alias.test"], "aliasplatform.test": ["tenant.pages.dev"]}.get(host, []))
             with patch("sys.argv", args), patch.object(scan, "verify_dns", dns), patch.object(scan.subprocess, "run") as git, \
                     patch.object(scan, "urlopen") as http:
                 git.return_value.returncode = 0
                 git.return_value.stdout = "123"
                 scan.main()
+                self.assertEqual(checked, {"via.test", "aliasplatform.test", "notparent.test"})
                 self.assertEqual(list(json.loads(queue.read_text())), ["notparent.test"])
                 body = report.read_text(encoding="utf-8")
                 self.assertIn("Behavioral evidence is still required", body)

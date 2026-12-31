@@ -6,6 +6,7 @@ This tool never visits suspected malicious pages or posts upstream reports.
 from __future__ import annotations
 
 import argparse
+import csv
 import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from urllib.parse import urlsplit
@@ -32,8 +33,16 @@ COMMUNITY = destroy.BASE + "/feed/community_content.txt"
 OPENPHISH = "https://raw.githubusercontent.com/openphish/public_feed/main/feed.txt"
 CERT_PL = "https://hole.cert.pl/domains/v2/domains.txt"
 METAMASK = "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/main/src/config.json"
+PHISHUNT = "https://raw.githubusercontent.com/0xDanielLopez/phishunt-feed/main/feed.txt"
+ARMY = "https://phishing.army/download/phishing_army_blocklist.txt"
+DATABASE = "https://phish.co.za/latest/phishing-domains-ACTIVE.txt"
+SCAMSNIFFER = "https://raw.githubusercontent.com/scamsniffer/scam-database/main/blacklist/domains.json"
+TWEETFEED = "https://raw.githubusercontent.com/0xDanielLopez/TweetFeed/master/today.csv"
 CATEGORIES = {OPENPHISH: "OpenPhish (phishing URL)", CERT_PL: "CERT Polska (fraud warning)",
-              METAMASK: "MetaMask (Web3 phishing risk)"}
+              METAMASK: "MetaMask (Web3 phishing risk)",
+              PHISHUNT: "Phishunt (recent phishing suspicion)", ARMY: "Phishing Army (phishing)",
+              DATABASE: "Phishing.Database (active phishing list)",
+              SCAMSNIFFER: "Scam Sniffer (Web3 scam risk)", TWEETFEED: "TweetFeed (reported phishing)"}
 DEFAULT_FEEDS = [FEED_URL, COMMUNITY, *CATEGORIES]
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))+$", re.I)
 LIST_DIRS = ("adblock", "wildcard", "rpz", "adguard")
@@ -75,6 +84,18 @@ def domains_in_feed(text: str) -> list[str]:
 
 
 def parse_source(url, raw, paths=None):
+    if url == SCAMSNIFFER:
+        names = json.loads(raw)
+        if not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+            raise ValueError("Expected Scam Sniffer domain array")
+        return domains_in_feed("\n".join(names))
+    if url == TWEETFEED:
+        # Keep explicitly tagged domain indicators only. Never ingest handles, links or file hashes.
+        try:
+            return domains_in_feed("\n".join(row[3] for row in csv.reader(raw.splitlines())
+                if len(row) == 6 and row[2] == "domain" and "#phishing" in row[4].lower().split()))
+        except csv.Error as exc:
+            raise ValueError("Malformed TweetFeed CSV") from exc
     if url == OPENPHISH:
         hosts = []
         for line in raw.splitlines():
@@ -146,7 +167,7 @@ def get_feed(url: str, file: str | None, paths=None) -> list[str]:
             raise RuntimeError(f"Feed too large to process safely (>15 MB): {url}")
         raw = content.decode("utf-8", errors="replace")
     domains = domains_in_feed(raw) if file else parse_source(url, raw, paths)
-    if not domains and not file:
+    if not domains and not file and url != TWEETFEED:
         raise RuntimeError("Feed contained data but no valid hostnames; check format/status instead of silently succeeding")
     return domains
 
@@ -405,6 +426,11 @@ def classify_coverage(host: str, dns: dict, matches: dict) -> tuple[list[dict], 
 def external_evidence(host, sources, observation, paths):
     instructions = {
         OPENPHISH: "The reported path matched. Check for impersonation or credential collection.",
+        PHISHUNT: "Verify the suspected impersonation against the recent detection.",
+        ARMY: "Confirm the phishing report and check for a provider warning.",
+        DATABASE: "Confirm the reported phishing behavior is still present on this exact host.",
+        SCAMSNIFFER: "Check for deceptive Web3 transactions without signing or connecting a wallet.",
+        TWEETFEED: "A social report alone is insufficient. Independently verify the phishing claim.",
         CERT_PL: "Check the reported fraud warning against the actual offer or payment flow.",
         METAMASK: "Verify the wallet or Web3 impersonation claim without connecting a wallet.",
     }
@@ -462,12 +488,27 @@ def main() -> int:
         print(f"FEED_SOURCE={url} HOSTS={len(hostnames)}", flush=True)
         for host in hostnames:
             feed_sources.setdefault(host, []).append(url)
-    if not successful_feeds:
+    if not successful_feeds or not feed_sources and not a.feed_file:
         raise RuntimeError("All threat feeds failed; cannot evaluate candidates")
 
     feed = list(feed_sources)
     unseen = set(feed) - previous_seen
-    incoming = sample_sources(feed_sources, previous_seen, a.max_check, os.getenv("GITHUB_RUN_ID", "local"))
+    seed = os.getenv("GITHUB_RUN_ID", "local")
+    # Check a larger pool locally before spending DNS and provider requests.
+    pool_hosts = sample_sources(feed_sources, previous_seen, a.max_check * 20, seed)
+    matches, count = scan_checkout(hagezi, set(pool_hosts))
+    reasons = Counter()
+    remaining = {}
+    for host in pool_hosts:
+        if shared_host(host):
+            reasons["SHARED_HOST"] += 1
+        elif matches.get(host):
+            blocked, _ = classify_coverage(host, {}, matches)
+            reasons["ALREADY_BLOCKED" if blocked else "EXCEPTION_OR_AMBIGUOUS"] += 1
+        else:
+            remaining[host] = feed_sources[host]
+    incoming = sample_sources(remaining, set(), a.max_check, seed)
+    print(f"LOCAL_SCREEN={len(pool_hosts)} AFTER_SCREEN={len(remaining)} DNS_SAMPLE={len(incoming)}")
     print("SAMPLED_BY_SOURCE", {url: sum(url in feed_sources[h] for h in incoming) for url in urls})
     print(f"FEED_UNIQUE={len(feed)} NOT_PREVIOUSLY_REPORTED={len(unseen)} NEW_TO_CHECK={len(incoming)} SEEN_ISSUES={len(previous_seen)}", flush=True)
     results: dict[str, dict] = {}
@@ -476,13 +517,15 @@ def main() -> int:
         for future in as_completed(futures):
             results[futures[future]] = future.result()
     active = {d: v for d, v in results.items() if v["verified"]}
-    lookup = set(active)
+    lookup = set()
     for dns in active.values():
         lookup.update(dns["cname"])
-    matches, count = scan_checkout(hagezi, lookup)
+    if lookup:
+        matches, _ = scan_checkout(hagezi, lookup)
+    else:
+        matches = {}
 
     queue: dict[str, dict] = {}
-    reasons = Counter()
     eligible = []
     for host in incoming:
         dns = active.get(host)
@@ -510,6 +553,9 @@ def main() -> int:
 
     external = [host for host in eligible if any(url in CATEGORIES for url in feed_sources[host])]
     scans = observations.lookup(external) if external and not a.feed_file else {}
+    # Prefer recently observed pages and avoid starving independent feeds during API failures.
+    eligible.sort(key=lambda host: host not in scans)
+    evidence_deadline = time.monotonic() + 480
     for host in eligible:
         dns = active[host]
         cautions = []
@@ -523,6 +569,9 @@ def main() -> int:
             reasons["QUEUE_LIMIT"] += 1
             continue
         if use_destroy:
+            if time.monotonic() > evidence_deadline or reasons["LOOKUP_ERROR"] >= 5:
+                reasons["PROVIDER_BUDGET"] += 1
+                continue
             try:
                 tier = "community" if COMMUNITY in feed_sources[host] and FEED_URL not in feed_sources[host] else "primary"
                 evidence = destroy.collect(host, tier)
