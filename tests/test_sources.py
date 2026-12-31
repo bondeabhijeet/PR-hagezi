@@ -20,8 +20,14 @@ class SourceTests(TestCase):
             with self.assertRaises(ValueError):
                 scan.parse_source(scan.SCAMSNIFFER, json.dumps(value))
 
+    def test_phishunt_urls_and_hostnames(self):
+        paths = {}
+        raw = "https://login.test/session?secret=1\nhttp://other.test\nthird.test\nhttp://127.0.0.1"
+        self.assertEqual(scan.parse_source(scan.PHISHUNT, raw, paths), ["login.test","other.test","third.test"])
+        self.assertEqual(paths, {})
+
     def test_domain_feeds_preserve_subdomains(self):
-        for url in (scan.PHISHUNT, scan.ARMY, scan.DATABASE):
+        for url in (scan.ARMY, scan.DATABASE):
             with self.subTest(url=url):
                 raw = "# comment\nlogin.Example.org\nhttps://bad.test\n127.0.0.1"
                 self.assertEqual(scan.parse_source(url, raw), ["login.example.org"])
@@ -85,6 +91,7 @@ class IndependentEvidenceTests(TestCase):
         self.assertTrue(scan.external_evidence(self.host, [scan.OPENPHISH], self.obs, paths))
         self.obs[1]["page"]["url"] = "https://host.test/"
         self.assertIsNone(scan.external_evidence(self.host, [scan.OPENPHISH], self.obs, paths))
+        self.assertIsNone(scan.external_evidence(self.host, [scan.OPENPHISH, scan.ARMY], self.obs, paths))
 
     def test_stale_warning_redirect_and_error_are_excluded(self):
         from datetime import timedelta

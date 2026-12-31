@@ -96,15 +96,18 @@ def parse_source(url, raw, paths=None):
                 if len(row) == 6 and row[2] == "domain" and "#phishing" in row[4].lower().split()))
         except csv.Error as exc:
             raise ValueError("Malformed TweetFeed CSV") from exc
-    if url == OPENPHISH:
+    if url in (OPENPHISH, PHISHUNT):
         hosts = []
         for line in raw.splitlines():
+            if url == PHISHUNT and normalize(line):
+                hosts.append(line)
+                continue
             try:
                 parsed = urlsplit(line.strip())
                 if parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None:
                     parsed.port  # Reject malformed ports.
                     hosts.append(parsed.hostname)
-                    if paths is not None:
+                    if paths is not None and url == OPENPHISH:
                         paths.setdefault(normalize(parsed.hostname), set()).add(parsed.path or "/")
             except ValueError:
                 continue
@@ -441,6 +444,9 @@ def external_evidence(host, sources, observation, paths):
         result = observations.validate(host, observation, destroy.WARNING, required)
         if result:
             return dict(result, source=CATEGORIES[source], review=instructions[source])
+        if source == OPENPHISH:
+            # An overlapping domain-only listing cannot substantiate a different URL path.
+            return None
     return None
 
 
