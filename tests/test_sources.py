@@ -41,3 +41,10 @@ class SourceTests(TestCase):
         self.assertIn("rare.test", picked)
         self.assertNotIn("seen.test", picked)
         self.assertEqual(len(set(picked)), 2)
+
+    def test_primary_retains_half_even_with_many_specialist_feeds(self):
+        data = {f"{i}-{j}.test": [url] for i, url in enumerate(scan.DEFAULT_FEEDS) for j in range(100)}
+        picked = scan.sample_sources(data, set(), 100, "seed")
+        self.assertEqual(len(set(picked)), 100)
+        self.assertGreaterEqual(sum(scan.FEED_URL in data[h] for h in picked), 50)
+        self.assertEqual({data[h][0] for h in picked}, set(scan.DEFAULT_FEEDS))

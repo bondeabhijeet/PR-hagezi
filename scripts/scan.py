@@ -100,23 +100,32 @@ def parse_source(url, raw):
 
 def sample_sources(sources, seen, limit, seed):
     """Interleave source groups so large feeds cannot crowd out smaller ones."""
+    rng = random.Random(seed)
+    primary = [host for host, urls in sources.items() if host not in seen and FEED_URL in urls]
+    reserved = set(rng.sample(primary, min(len(primary), limit // 2)))
     groups = {}
     for host, urls in sources.items():
         if host in seen:
             continue
         group = next((url for url in CATEGORIES if url in urls), urls[0])
+        if host in reserved:
+            group = "reserved"
         groups.setdefault(group, []).append(host)
-    rng = random.Random(seed)
     for group in groups.values():
         rng.shuffle(group)
+    primary_slots = groups.pop("reserved", [])
+    if FEED_URL in groups:
+        groups[FEED_URL] = groups.pop(FEED_URL)
     result = []
     while len(result) < limit and any(groups.values()):
         for group in groups.values():
             if group:
                 result.append(group.pop())
+                if primary_slots and len(result) < limit:
+                    result.append(primary_slots.pop())
                 if len(result) == limit:
                     break
-    return result
+    return result + primary_slots
 
 
 def get_feed(url: str, file: str | None) -> list[str]:

@@ -31,7 +31,7 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 | [CERT Polska](https://hole.cert.pl/domains/v2/domains.txt) | Fraud warnings. Accept domain names only. |
 | [MetaMask](https://github.com/MetaMask/eth-phishing-detect) | Web3 risk. Accept explicit blacklist entries, exclude allowed names and descendants, ignore fuzzy matches. |
 
-The default scan interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. External lists supply context and sampling priority. Every candidate must also appear in a PhishDestroy serving feed. Community-only candidates need two distinct vendor names from the exact-host VirusTotal detection list. These are review signals, not proof of abuse. Missing optional feeds are logged. If neither serving feed loads, the scan stops.
+The default scan reserves half the sample for random unseen primary entries when available and interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. External lists supply context and sampling priority. Every candidate must also appear in a PhishDestroy serving feed. Community-only candidates need two distinct vendor names from the exact-host VirusTotal detection list. These are review signals, not proof of abuse. Missing optional feeds are logged. If neither serving feed loads, the scan stops.
 
 ## PhishDestroy evidence
 
