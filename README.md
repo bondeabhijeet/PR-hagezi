@@ -6,12 +6,12 @@ This scheduled GitHub Actions workflow finds potentially missing phishing domain
 
 Every six hours (or on manual Run workflow):
 1. Read domains already posted in previously generated review issues (including closed issues), to avoid repeated proposals.
-2. Download [PhishDestroy primary_content](https://api.destroy.tools/v1/feed/primary_content.txt), the curated subset reported as serving content. No PhishDestroy key is required.
-3. Rotate the selection of up to 150 unseen domains for each GitHub Actions run, preventing the first 150 of a large active feed from being checked forever.
+2. Download [PhishDestroy primary_content](https://api.destroy.tools/v1/feed/primary_content.txt), and [community_content](https://api.destroy.tools/v1/feed/community_content.txt), plus the public sources below. No keys are required.
+3. Rotate the selection of up to 300 unseen domains for each GitHub Actions run, preventing the first 300 of a large active feed from being checked forever.
 4. Run `dig` A, AAAA and CNAME lookups against system DNS and `1.1.1.1`.
 5. Scan HaGeZi's adblock, wildcard, RPZ and AdGuard text files at one commit. Check each hostname and observed CNAME through its parents and TLD. Skip blocks, allowlist entries, exceptions and conflicting matches before drafting.
 6. Retrieve PhishDestroy evidence for remaining candidates. Build each review draft directly from the evidence and the issue template.
-7. Create one review issue here for up to 10 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
+7. Create one review issue here for up to 15 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
 The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, and `QUEUE_LIMIT`; the first five rejected domains per category show a sample reason and, for covered domains, an actual file/line/rule.
 
@@ -23,13 +23,23 @@ The run prints diagnostic counts such as `DNS_NOT_VERIFIED`, `ALREADY_BLOCKED`, 
 
 **You no longer need GitHub Actions permission to create PRs.** No branch, commit, or PR is created by the scan.
 
+## Source categories
+
+| Source | Handling |
+| --- | --- |
+| [OpenPhish](https://github.com/openphish/public_feed) | Phishing URLs. Retain the exact HTTP(S) hostname only. |
+| [CERT Polska](https://hole.cert.pl/domains/v2/domains.txt) | Fraud warnings. Accept domain names only. |
+| [MetaMask](https://github.com/MetaMask/eth-phishing-detect) | Web3 risk. Accept explicit blacklist entries, exclude allowed names and descendants, ignore fuzzy matches. |
+
+The default scan interleaves these groups with PhishDestroy-only names. Source counts overlap. Each hostname is checked once. External lists supply context and sampling priority. Every candidate must also appear in a PhishDestroy serving feed. Community-only candidates need two distinct vendor names from the exact-host VirusTotal detection list. These are review signals, not proof of abuse. Missing optional feeds are logged. If neither serving feed loads, the scan stops.
+
 ## PhishDestroy evidence
 
 The [API reference](https://api.destroy.tools/) and [OpenAPI contract](https://api.destroy.tools/openapi.json) describe the following reads.
 
 | Endpoint | Use |
 | --- | --- |
-| `/v1/check` | Require an exact threat match, active, serving and in primary_content. Save severity, score, flags, listing and liveness dates. |
+| `/v1/check` | Require an exact threat match, active, serving and in the selected serving feed. Save severity, score, flags, listing and liveness dates. |
 | `/v1/investigate` | Require the same verdict. Extract brand evidence, registration and hosting context. Keep predictions separately for reviewers. |
 | `/v1/intel` | Add available classification, vendor detections, HTTP status, lifecycle, case and URLScan identifiers for the exact host. |
 

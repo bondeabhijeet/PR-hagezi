@@ -73,20 +73,20 @@ def select(data, fields):
     return result
 
 
-def confirmed(data, host):
+def confirmed(data, host, tier="primary"):
     return (isinstance(data, dict) and data.get("threat") is True
             and data.get("matched_domain") == host and data.get("active") is True
             and data.get("serving") is True
             and isinstance(data.get("lists"), dict)
-            and data["lists"].get("primary_content") is True)
+            and data["lists"].get(tier + "_content") is True)
 
 
-def collect(host):
+def collect(host, tier="primary"):
     check = fetch("check", host)
-    if not confirmed(check, host):
+    if not confirmed(check, host, tier):
         return None
     investigation = fetch("investigate", host)
-    if not confirmed(investigation.get("verdict"), host):
+    if not confirmed(investigation.get("verdict"), host, tier):
         return None
     result = {
         "listing": select(check, "matched_domain severity risk_score active serving liveness liveness_checked_at listed_since checked_at source_label flags matched_keywords"),
@@ -118,6 +118,11 @@ def collect(host):
             "evidence": "case_id urlscan_uuid",
         }.items():
             result[section] = select(intel.get(section), fields)
+    if tier == "community":
+        # A community submission alone is insufficient evidence.
+        vendors = result.get("reputation", {}).get("vt_vendors", [])
+        if len({name.strip().casefold() for name in vendors if name.strip()}) < 2:
+            return None
     return {k: v for k, v in result.items() if v}
 
 

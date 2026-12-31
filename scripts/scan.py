@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import yaml
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import dataclass
+from urllib.parse import urlsplit
 import ipaddress
 import json
 import os
@@ -28,6 +28,13 @@ else:
     import destroy
 
 FEED_URL = destroy.FEED
+COMMUNITY = destroy.BASE + "/feed/community_content.txt"
+OPENPHISH = "https://raw.githubusercontent.com/openphish/public_feed/main/feed.txt"
+CERT_PL = "https://hole.cert.pl/domains/v2/domains.txt"
+METAMASK = "https://raw.githubusercontent.com/MetaMask/eth-phishing-detect/main/src/config.json"
+CATEGORIES = {OPENPHISH: "OpenPhish (phishing URL)", CERT_PL: "CERT Polska (fraud warning)",
+              METAMASK: "MetaMask (Web3 phishing risk)"}
+DEFAULT_FEEDS = [FEED_URL, COMMUNITY, *CATEGORIES]
 DOMAIN = re.compile(r"^(?=.{1,253}$)(?!-)[a-z0-9-]{1,63}(?<!-)(?:\.(?!-)[a-z0-9-]{1,63}(?<!-))+$", re.I)
 LIST_DIRS = ("adblock", "wildcard", "rpz", "adguard")
 DNS_STATUS = re.compile(r"status:\s*([A-Z]+)")
@@ -67,6 +74,51 @@ def domains_in_feed(text: str) -> list[str]:
     return result
 
 
+def parse_source(url, raw):
+    if url == OPENPHISH:
+        hosts = []
+        for line in raw.splitlines():
+            try:
+                parsed = urlsplit(line.strip())
+                if parsed.scheme in ("http", "https") and parsed.hostname and parsed.username is None:
+                    parsed.port  # Reject malformed ports.
+                    hosts.append(parsed.hostname)
+            except ValueError:
+                continue
+        return domains_in_feed("\n".join(hosts))
+    if url == METAMASK:
+        config = json.loads(raw)
+        if not isinstance(config, dict) or any(
+                not isinstance(config.get(key), list) or not all(isinstance(x, str) for x in config[key])
+                for key in ("blacklist", "whitelist")):
+            raise ValueError("Invalid MetaMask feed")
+        allowed = set(domains_in_feed("\n".join(config["whitelist"])))
+        return [host for host in domains_in_feed("\n".join(config["blacklist"]))
+                if not any(parent in allowed for parent in suffixes(host))]
+    return domains_in_feed(raw)
+
+
+def sample_sources(sources, seen, limit, seed):
+    """Interleave source groups so large feeds cannot crowd out smaller ones."""
+    groups = {}
+    for host, urls in sources.items():
+        if host in seen:
+            continue
+        group = next((url for url in CATEGORIES if url in urls), urls[0])
+        groups.setdefault(group, []).append(host)
+    rng = random.Random(seed)
+    for group in groups.values():
+        rng.shuffle(group)
+    result = []
+    while len(result) < limit and any(groups.values()):
+        for group in groups.values():
+            if group:
+                result.append(group.pop())
+                if len(result) == limit:
+                    break
+    return result
+
+
 def get_feed(url: str, file: str | None) -> list[str]:
     if file:
         raw = Path(file).read_text(encoding="utf-8", errors="replace")
@@ -82,8 +134,8 @@ def get_feed(url: str, file: str | None) -> list[str]:
         if len(content) > 15_000_000:
             raise RuntimeError(f"Feed too large to process safely (>15 MB): {url}")
         raw = content.decode("utf-8", errors="replace")
-    domains = domains_in_feed(raw)
-    if raw.strip() and not domains:
+    domains = domains_in_feed(raw) if file else parse_source(url, raw)
+    if not domains and not file:
         raise RuntimeError("Feed contained data but no valid hostnames; check format/status instead of silently succeeding")
     return domains
 
@@ -252,7 +304,7 @@ def issue_draft(domain: str, record: dict) -> list[str]:
     }
     if record.get("phishdestroy"):
         listing = record["phishdestroy"]["listing"]
-        fields["reason"] = (f"PhishDestroy lists {domain} in its primary feed and reports it serving "
+        fields["reason"] = (f"PhishDestroy lists {domain} in its {record.get('tier', 'primary')} feed and reports it serving "
                             f"content (checked {str(listing.get('liveness_checked_at', 'time unknown')).replace(chr(96), chr(39))}). "
                             "A successful response can still be a warning page. Verify the actual content before submission.")
     for field in form["body"]:
@@ -296,8 +348,10 @@ def markdown_report(queue: dict[str, dict], commit: str, count: int, feed: str, 
         "## Evidence per candidate", "",
     ])
     for domain, record in sorted(queue.items()):
+        categories = [CATEGORIES[url] for url in record.get("sources", []) if url in CATEGORIES]
         header.extend([
             f"### `{domain}`", "",
+            f"- Source category: {', '.join(categories) or 'General threat feed'} (verify independently).",
             f"- Source feed(s): {', '.join(record.get('sources', [feed]))} (source claim only).",
             f"- DNS statuses: `{json.dumps(record['dns']['checks'], sort_keys=True)}`",
             f"- DNS records: `{json.dumps(record['dns']['records'])}`",
@@ -330,13 +384,13 @@ def classify_coverage(host: str, dns: dict, matches: dict) -> tuple[list[dict], 
 
 def main() -> int:
     p = argparse.ArgumentParser()
-    p.add_argument("--feed-url", action="append", help="Repeatable source URL; default uses PhishDestroy primary_content")
+    p.add_argument("--feed-url", action="append", help="Repeatable source URL; overrides the default multi-source scan")
     p.add_argument("--feed-file", default=None, help="Offline newline-delimited domain file")
     p.add_argument("--hagezi-dir", default=os.getenv("HAGEZI_DIR", "/tmp/hagezi-dns-blocklists"))
     p.add_argument("--seen-file", default="data/seen.txt", help="Read-only list of hosts already posted in review issues")
     p.add_argument("--queue-file", default="state/pending.json")
     p.add_argument("--report-file", default="reports/review.md")
-    p.add_argument("--max-check", type=int, default=150)
+    p.add_argument("--max-check", type=int, default=300)
     p.add_argument("--max-queue", type=int, default=10)
     a = p.parse_args()
     if a.max_check <= 0 or a.max_queue <= 0:
@@ -356,15 +410,15 @@ def main() -> int:
             raise RuntimeError(f"Missing HaGeZi list: {path}")
     previous_seen = set(Path(a.seen_file).read_text().splitlines()) if Path(a.seen_file).exists() else set()
 
-    urls = a.feed_url or (["offline-file"] if a.feed_file else [FEED_URL])
+    urls = a.feed_url or (["offline-file"] if a.feed_file else DEFAULT_FEEDS)
     feed_sources: dict[str, list[str]] = {}
     successful_feeds = 0
     for i, url in enumerate(urls):
-        if i and not a.feed_file:
+        if i and a.feed_url and not a.feed_file:
             time.sleep(10)  # Feed publisher asks clients to space downloads.
         try:
             hostnames = get_feed(url, a.feed_file)
-        except (RuntimeError, OSError) as exc:
+        except (RuntimeError, OSError, ValueError) as exc:
             print(f"FEED_WARNING source={url} error={exc}", flush=True)
             continue
         successful_feeds += 1
@@ -374,15 +428,17 @@ def main() -> int:
     if not successful_feeds:
         raise RuntimeError("All threat feeds failed; cannot evaluate candidates")
 
-    use_destroy = not a.feed_file and urls == [FEED_URL]
-    if use_destroy and not feed_sources:
-        raise RuntimeError("Empty PhishDestroy feed")
+    use_destroy = not a.feed_file and any(url in DEFAULT_FEEDS for url in urls)
+    if use_destroy and not a.feed_url:
+        # External matches provide context. Never promote a bare third-party indicator.
+        feed_sources = {host: links for host, links in feed_sources.items()
+                        if FEED_URL in links or COMMUNITY in links}
+        if not feed_sources:
+            raise RuntimeError("No serving-content feeds available")
     feed = list(feed_sources)
-    unseen = [host for host in feed if host not in previous_seen]
-    # Large rolling feeds: rotate the examined sample instead of repeatedly
-    # checking the first N names, which could already be covered by HaGeZi.
-    random.Random(os.getenv("GITHUB_RUN_ID", "local")).shuffle(unseen)
-    incoming = unseen[:a.max_check]
+    unseen = set(feed) - previous_seen
+    incoming = sample_sources(feed_sources, previous_seen, a.max_check, os.getenv("GITHUB_RUN_ID", "local"))
+    print("SAMPLED_BY_SOURCE", {url: sum(url in feed_sources[h] for h in incoming) for url in urls})
     print(f"FEED_UNIQUE={len(feed)} NOT_PREVIOUSLY_REPORTED={len(unseen)} NEW_TO_CHECK={len(incoming)} SEEN_ISSUES={len(previous_seen)}", flush=True)
     results: dict[str, dict] = {}
     with ThreadPoolExecutor(max_workers=8) as pool:
@@ -424,7 +480,8 @@ def main() -> int:
             continue
         if use_destroy:
             try:
-                evidence = destroy.collect(host)
+                tier = "community" if COMMUNITY in feed_sources[host] and FEED_URL not in feed_sources[host] else "primary"
+                evidence = destroy.collect(host, tier)
             except destroy.DomainMismatch:
                 reasons["DOMAIN_MISMATCH"] += 1
                 continue
@@ -451,6 +508,7 @@ def main() -> int:
         }
         if use_destroy:
             queue[host]["phishdestroy"] = evidence
+            queue[host]["tier"] = tier
     print(f"FILTER_STATS={json.dumps(dict(sorted(reasons.items())))} eligible={len(queue)}", flush=True)
 
     Path(a.queue_file).parent.mkdir(parents=True, exist_ok=True)
