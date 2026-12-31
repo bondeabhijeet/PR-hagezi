@@ -53,7 +53,7 @@ jobs:
             fs.mkdirSync('data', {recursive: true});
             fs.writeFileSync('data/seen.txt', [...seen].sort().join('\n') + '\n');
             core.info(`Previously reviewed domains: ${seen.size}`);
-      - name: Scan feeds and build review evidence
+      - name: Scan feeds and require live mirror and full Listseek coverage
         run: python3 scripts/scan.py --max-check 600 --max-queue 15
       - name: Create a review issue in THIS repository (only if new candidates exist)
         uses: actions/github-script@v9
@@ -69,6 +69,14 @@ jobs:
             if (!domains.length) {
               core.info('Empty candidate queue. No issue created.');
               return;
+            }
+            for (const host of domains) {
+              const check = queued[host].listseek;
+              const age = Date.now() - Date.parse(check?.checked);
+              if (!(check?.lists >= 58 && check.queries?.includes(host) &&
+                    check.queries.some(q => q.startsWith('*.')) && age >= 0 && age < 600000)) {
+                throw new Error('Missing or expired Listseek verification. Withholding issue.');
+              }
             }
             const report = fs.readFileSync('reports/review.md', 'utf8');
             const marker = `\n<!-- HAGEZI_REVIEW_DOMAINS_START\n${domains.join('\n')}\nHAGEZI_REVIEW_DOMAINS_END -->`;

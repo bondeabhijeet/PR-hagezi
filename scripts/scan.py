@@ -24,9 +24,9 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 if __package__:
-    from . import destroy, observations
+    from . import destroy, observations, mirror, listseek
 else:
-    import destroy, observations
+    import destroy, observations, mirror, listseek
 
 FEED_URL = destroy.FEED
 COMMUNITY = destroy.BASE + "/feed/community_content.txt"
@@ -609,19 +609,34 @@ def main() -> int:
         if use_destroy:
             queue[host]["phishdestroy"] = evidence
             queue[host]["tier"] = tier
+    mirror_note = ""
+    if queue and not a.feed_file:
+        before = len(queue)
+        oldest = mirror.filter_queue(queue)
+        reasons["MIRROR_MATCH"] = before - len(queue)
+        mirror_note = (f"> **Recheck before filing.** Screened against {len(mirror.LISTS)} DNSBunker lists "
+                       f"(oldest build {oldest:%Y-%m-%d %H:%M UTC}). "
+                       "[Check all names in Listseek again](https://hagezi-mirror.dnsbunker.org/listseek.php). "
+                       "Skip any listed name, even if your own filter does not include it.\n\n")
+    if queue and not a.feed_file:
+        before = len(queue)
+        total, checked = listseek.filter_queue(queue)
+        reasons["LISTSEEK"] = before - len(queue)
+        mirror_note += (f"> Listseek checked {total} lists at {checked}, including NRD and DGA. "
+                        "Exact names, parent domains, root wildcards and observed aliases were checked.\n\n")
     print("VALIDATED_BY", dict(Counter(r.get("observation", {}).get("source", r.get("tier", "custom"))
                                        for r in queue.values())))
     print(f"FILTER_STATS={json.dumps(dict(sorted(reasons.items())))} eligible={len(queue)}", flush=True)
 
     Path(a.queue_file).parent.mkdir(parents=True, exist_ok=True)
     Path(a.report_file).parent.mkdir(parents=True, exist_ok=True)
-    report = markdown_report(queue, commit, count, ", ".join(urls), len(incoming))
+    report = mirror_note + markdown_report(queue, commit, count, ", ".join(urls), len(incoming))
     # Reserve space for the Actions deduplication marker and UTF-16 characters.
     while len(report.encode("utf-16-le")) // 2 + sum(len(h) + 1 for h in queue) > 63500:
         if len(queue) <= 1:
             raise RuntimeError("Review report exceeds issue body limit")
         queue.popitem()
-        report = markdown_report(queue, commit, count, ", ".join(urls), len(incoming))
+        report = mirror_note + markdown_report(queue, commit, count, ", ".join(urls), len(incoming))
     Path(a.queue_file).write_text(json.dumps(queue, sort_keys=True, indent=2) + "\n", encoding="utf-8")
     Path(a.report_file).write_text(report, encoding="utf-8")
     print(f"REVIEW_QUEUE={len(queue)} dns_active={len(active)} hagezi_commit={commit} list_files={count}")

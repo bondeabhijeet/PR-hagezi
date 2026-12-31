@@ -11,9 +11,13 @@ Every three hours (or on manual Run workflow):
 4. Select up to 600 remaining names for system and Cloudflare DNS verification. Both stages rotate samples and balance source groups.
 5. Recheck observed CNAMEs against shared hosting and the same HaGeZi checkout.
 6. Validate remaining hosts against their own source and recent page evidence. Build each review draft directly from the evidence and the issue template.
-7. Create one review issue here for up to 15 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
+7. Before publishing, check the final hosts, observed CNAMEs and their parents against the [official DNSBunker mirror](https://hagezi-mirror.dnsbunker.org/). The GitHub snapshot can lag by a day. TIF full/medium/mini, Ultimate, Pro++, Pro, Normal, Light and Fake must all download successfully, match their entry counts and be at most ten hours old. Missing or invalid data stops publication. Offline file tests skip this network step.
+8. Require a complete [Listseek](https://hagezi-mirror.dnsbunker.org/listseek.php) lookup against every list in the live adblock catalog (currently 58, including NRD and DGA). Check each candidate and observed CNAME, every parent through its registrable root, and a root wildcard using the [Public Suffix List](https://publicsuffix.org/). Any match, including a listed sibling, exception or reported removal, excludes the candidate. Incomplete catalog coverage or lookup failure prevents publication. This deliberately skips some otherwise unrelated hosts. GitHub Actions requires verification less than ten minutes old.
+9. Create one review issue here for up to 15 candidates. Each draft uses the fields and unchecked boxes from the root `denylist-request.yml`. Keep this file in version control. An empty queue creates no issue.
 
 Logs distinguish local screening, DNS sampling, validation source and rejection counts. Recent public observations are processed first. PhishDestroy lookups stop after eight minutes or five lookup errors to leave time for the report.
+
+**Before filing upstream**, check every hostname again in [Listseek](https://hagezi-mirror.dnsbunker.org/listseek.php), including older drafts. New builds may have added it since the review. Skip any listed hostname even when the match is outside your selected lists.
 
 ## Setup
 

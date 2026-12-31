@@ -115,7 +115,10 @@ class IndependentEvidenceTests(TestCase):
             queue = Path(folder) / "queue"
             report = Path(folder) / "report"
             args = ["scan", "--queue-file", str(queue), "--report-file", str(report)]
-            with patch("sys.argv", args), patch.object(scan, "get_feed", feed), \
+            from datetime import datetime, timezone
+            with patch.object(scan.listseek, "filter_queue", return_value=(58, "now")), \
+                    patch.object(scan.mirror, "check", return_value=({}, datetime.now(timezone.utc))), \
+                    patch("sys.argv", args), patch.object(scan, "get_feed", feed), \
                     patch.object(scan.subprocess, "run") as git, patch.object(destroy, "collect") as collect, \
                     patch.object(scan, "verify_dns", return_value=dict(verified=True, checks={}, records=[], cname=[])), \
                     patch.object(scan, "scan_checkout", return_value=({}, 1)), \
