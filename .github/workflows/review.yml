@@ -3,7 +3,7 @@ name: Investigate missing HaGeZi domains
 on:
   workflow_dispatch:
   schedule:
-    - cron: '13 */6 * * *'
+    - cron: '13 */3 * * *'
 
 # Write access is only for creating review issues in this repository.
 permissions:
